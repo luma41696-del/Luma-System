@@ -147,11 +147,18 @@ service cloud.firestore {
     // ---------------------------------------------------------------- clients
     match /clients/{clientId} {
       allow read: if can('cv');
+      // A client born from a won lead carries `leadId`, and the lead carries
+      // this client's id back. Both are written in the same batch, so the
+      // pointer is only accepted when the lead on the other end agrees.
       allow create: if can('cc')
         && request.resource.data.name is string
         && request.resource.data.name.size() > 0
-        && request.resource.data.name.size() <= 140;
-      allow update: if can('ce') && !touches(['createdAt', 'createdBy']);
+        && request.resource.data.name.size() <= 140
+        && ( request.resource.data.get('leadId', null) == null ||
+             getAfter(/databases/$(database)/documents/leads/$(request.resource.data.leadId))
+               .data.get('clientId', '') == clientId );
+      // The lead link is part of the client's history, not an editable field.
+      allow update: if can('ce') && !touches(['createdAt', 'createdBy', 'leadId']);
       // Deletion runs through the `deleteClient` Cloud Function so the social
       // accounts, files, activity log and vault entries go with it.
       allow delete: if false;
@@ -172,6 +179,98 @@ service cloud.firestore {
         allow read: if can('cv');
         allow create: if can('ce');
         allow update, delete: if false;
+      }
+    }
+
+    // ------------------------------------------------------------------ sales
+    // Leads move through a fixed pipeline: new → pending (once qualified) →
+    // development → proposal → closing, and closing ends as won or lost.
+    // The document id is the lead's one key for its whole life; a won lead
+    // that becomes a client keeps it as `leadId` on the client.
+    //
+    //   slv — a salesperson: their own leads (ownerId == them), start to finish
+    //   slm — a sales manager: every lead, reassigning, reopening, deleting
+    function leadVisible(data) {
+      return can('slm') || (can('slv') && data.ownerId == uid());
+    }
+    function leadPath(leadId) {
+      return /databases/$(database)/documents/leads/$(leadId);
+    }
+    function validLead(d) {
+      return d.name is string && d.name.size() > 0 && d.name.size() <= 120
+        && d.stage in ['new', 'pending', 'development', 'proposal', 'closing']
+        && d.status in ['open', 'won', 'lost']
+        && d.ownerId is string && d.ownerId.size() > 0
+        && d.get('valueMinor', 0) is int
+        && d.get('valueMinor', 0) >= 0
+        && d.get('valueMinor', 0) <= 100000000000
+        // Won only out of the closing stage — that is what closing is for.
+        && (d.status != 'won' || d.stage == 'closing')
+        // Lost always says why: the reasons are what the pipeline learns from.
+        && (d.status != 'lost' || (d.get('lostReason', '') is string && d.get('lostReason', '').size() > 0))
+        && notLarger('company', 140)
+        && notLarger('phone', 32)
+        && notLarger('email', 160)
+        && notLarger('commercialReg', 40)
+        && notLarger('notes', 3000)
+        && notLarger('lostNote', 1000);
+    }
+
+    match /leads/{leadId} {
+      allow read: if leadVisible(resource.data);
+
+      // A salesperson may only open leads in their own name; who created it
+      // and when it entered its stage are the caller and now, never typed in.
+      allow create: if leadVisible(request.resource.data)
+        && validLead(request.resource.data)
+        && request.resource.data.createdBy == uid()
+        && request.resource.data.status == 'open'
+        && request.resource.data.stageChangedBy == uid()
+        && request.resource.data.stageChangedAt == request.time
+        && request.resource.data.get('clientId', null) == null;
+
+      allow update: if leadVisible(resource.data)
+        && leadVisible(request.resource.data)          // a salesperson cannot hand it away
+        && validLead(request.resource.data)
+        && !touches(['createdAt', 'createdBy'])
+        // A closed lead stays where it closed; reopen it first to move it.
+        && (!touches(['stage']) || resource.data.status == 'open')
+        // Every move records who made it and when, stamped by the server.
+        && (!touches(['stage']) || (
+              request.resource.data.stageChangedBy == uid() &&
+              request.resource.data.stageChangedAt == request.time))
+        // Closing as won or lost records who closed it and when.
+        && (!touches(['status']) || request.resource.data.status == 'open' || (
+              request.resource.data.closedBy == uid() &&
+              request.resource.data.closedAt == request.time))
+        // The client link is set once, on a won lead, in the same batch that
+        // creates the client pointing back here — and never changes after.
+        && (!touches(['clientId']) || (
+              resource.data.get('clientId', null) == null &&
+              request.resource.data.status == 'won' &&
+              getAfter(/databases/$(database)/documents/clients/$(request.resource.data.clientId))
+                .data.get('leadId', '') == leadId))
+        // A lead that became a client stays won.
+        && (resource.data.get('clientId', null) == null || request.resource.data.status == 'won');
+
+      // Deleting is for mistakes and duplicates. A lead that became a client
+      // is part of that client's record and stays.
+      allow delete: if can('slm') && resource.data.get('clientId', null) == null;
+
+      // Who moved it, closed it, called them — append-only, like task history.
+      // getAfter so the first entry can be written in the batch that creates
+      // the lead itself.
+      match /activity/{eventId} {
+        allow read: if active() && leadVisible(get(leadPath(leadId)).data);
+        allow create: if active()
+          && leadVisible(getAfter(leadPath(leadId)).data)
+          && request.resource.data.actorId == uid()
+          && request.resource.data.at == request.time
+          && request.resource.data.type is string
+          && notLarger('text', 2000);
+        allow update: if false;
+        // Only alongside deleting the lead itself.
+        allow delete: if can('slm');
       }
     }
 

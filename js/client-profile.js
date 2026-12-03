@@ -9,7 +9,7 @@
  */
 
 import { session, reauthenticate } from './auth.js';
-import { can } from './permissions.js';
+import { can, canAny } from './permissions.js';
 import {
   $, $$, esc, attr, refreshIcons, render as mount, emptyState, avatarHTML, setBusy
 } from './utils/dom.js';
@@ -86,6 +86,10 @@ export async function render(container, ctx) {
             </div>
             <div class="fs-sm text-muted">${esc(client.contactPerson || 'بدون مسؤول تواصل')}</div>
             <div class="tag-list mt-3">
+              ${client.leadId ? (canAny(session.claims, ['sales.view', 'sales.manage'])
+                ? `<a class="badge badge--info" href="#/sales/${attr(client.leadId)}" title="فتح العميل المحتمل الذي تحوّل إلى هذا العميل">
+                     <i data-lucide="handshake" class="icon-sm"></i> من المبيعات</a>`
+                : '<span class="badge badge--info"><i data-lucide="handshake" class="icon-sm"></i> من المبيعات</span>') : ''}
               ${(client.services || []).map((s) => `<span class="badge">${esc(SERVICES[s] || s)}</span>`).join('')}
             </div>
           </div>

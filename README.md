@@ -66,6 +66,7 @@ programming/
 │   ├── employee-profile.js        الملف الشخصي، الإحصائيات، المالية، الصلاحيات
 │   ├── clients.js                 دليل العملاء + النموذج
 │   ├── client-profile.js          تبويبات العميل + خزنة بيانات الدخول
+│   ├── sales.js                   المبيعات: مسار العملاء المحتملين + التحويل إلى عميل
 │   ├── calendar.js                شهر / أسبوع / يوم / جدول + السحب والإفلات
 │   ├── documents.js               الطلبات الإدارية + الاعتماد + PDF
 │   ├── chat.js                    الدردشة اللحظية
@@ -219,7 +220,7 @@ token.perms  = ['ev','tc','ra', …]        رموز مختصرة (حد الـ c
 token.status = 'active' | 'disabled'
 ```
 
-**23 صلاحية** موزّعة على: لوحة التحكم · الموظفون · العملاء · المهام · الطلبات ·
+**23 صلاحية** موزّعة على: لوحة التحكم · الموظفون · العملاء · المبيعات · المهام · الطلبات ·
 الدردشة · التقارير · الإعدادات. القائمة الكاملة في
 [`js/permissions.js`](js/permissions.js) و[`functions/lib/permissions.js`](functions/lib/permissions.js).
 
@@ -242,6 +243,9 @@ loginAttempts/{key}                عدّاد المحاولات الفاشلة 
 clients/{id}
   └ social/{id}   files/{id}   activity/{id}
 clientCredentials/{id}             خزنة مشفّرة   (الخادم فقط — لا قراءة من المتصفح)
+leads/{id}                         العملاء المحتملون — المعرّف نفسه يبقى طوال المسار
+  └ activity/{id}                  من نقله ومتى، التواصل، الربح/الخسارة (إضافة فقط)
+                                   الصفقة الرابحة تُحوَّل إلى clients/{id} مع leadId ↔ clientId
 tasks/{id}
   └ comments/{id}   activity/{id}
 requests/{id}
