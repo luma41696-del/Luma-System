@@ -1,7 +1,9 @@
 /**
  * Documents & requests: leave, early departure, salary advance and sick leave.
  * Includes the approval workflow, the private manager thread attached to each
- * request, and Arabic RTL PDF export.
+ * request, and Arabic RTL PDF export. The official papers (quotations,
+ * invoices, contracts, reports) share this page under the papers tab — see
+ * papers.js.
  */
 
 import { session } from './auth.js';
@@ -43,6 +45,7 @@ export const REQUEST_STATUS = {
 
 export async function render(container, ctx) {
   if (ctx.params.id) return renderDetail(container, ctx.params.id);
+  if (ctx.query.tab === 'papers') return (await import('./papers.js')).renderPapers(container, ctx);
   return renderList(container, ctx);
 }
 
@@ -75,6 +78,11 @@ async function renderList(container, ctx) {
             </div>` : ''}
           <button class="btn btn--primary" id="new-request"><i data-lucide="file-plus"></i> طلب جديد</button>
         </div>
+      </div>
+
+      <div class="tabs mb-4">
+        <a class="tab is-active" href="#/documents">الطلبات</a>
+        <a class="tab" href="#/documents?tab=papers">الأوراق الرسمية</a>
       </div>
 
       <div class="grid grid-4 mb-4" id="req-stats"></div>

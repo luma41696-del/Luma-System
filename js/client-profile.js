@@ -895,7 +895,7 @@ const AD_PLATFORM_LABELS = {
  * account manager. Built from the tasks already on this page; nothing is
  * stored.
  */
-function openMonthlyReport(client, tasks, people) {
+export function openMonthlyReport(client, tasks, people) {
   const now = new Date();
   const monthKey = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
   const thisMonth = monthKey(now);

@@ -452,6 +452,44 @@ const DEFAULT_QUOTE_TERMS = [
   'أي خدمات خارج نطاق هذا العرض تُسعَّر بشكل منفصل.'
 ];
 
+/**
+ * The ready-made offer for a monthly services package, as the agency quotes
+ * it. It names no client and sets no date: the client is picked when the
+ * offer is opened, and every field can be changed before it is saved.
+ * Money is in minor units (600.00 د.أ = 60000).
+ */
+export const READY_QUOTE = Object.freeze({
+  validDays: 90,
+  services: Object.freeze([
+    'إدارة صفحات التواصل الاجتماعي Facebook وInstagram',
+    'تصميم 30 منشوراً إعلانياً وتسويقياً',
+    'تصوير وإنتاج 3 فيديوهات Reels',
+    'مونتاج الفيديوهات وإضافة المؤثرات البصرية والصوتية',
+    'كتابة المحتوى والنصوص التسويقية والإعلانية',
+    'إعداد الأفكار والسيناريوهات للفيديوهات',
+    'إدارة الحملات الإعلانية الممولة وتحسين أدائها',
+    'جدولة ونشر المحتوى على منصات التواصل الاجتماعي',
+    'تطوير الهوية البصرية والمحافظة عليها',
+    'إعداد الحملات التسويقية للمناسبات والعروض الموسمية',
+    'تقديم الاستشارات والأفكار التسويقية',
+    'متابعة وتحليل الأداء وتقديم التقارير الشهرية',
+    'تقديم الدعم الفني المتعلق بالخدمات المتفق عليها'
+  ]),
+  items: Object.freeze([
+    Object.freeze({ description: 'الاشتراك الشهري في باقة الخدمات', quantity: 3, unitPrice: 60000 })
+  ]),
+  billingNote: 'قيمة الاشتراك الشهري: 600 دينار أردني ولمدة 3 شهور',
+  terms: Object.freeze([
+    'يسري هذا العرض لمدة ثلاثة أشهر من تاريخ إصداره، وتخضع الأسعار والشروط للمراجعة والتحديث بعد انتهاء هذه المدة.',
+    'تُدفع قيمة الاشتراك في بداية كل شهر.',
+    'الميزانية الإعلانية الممولة غير مشمولة بقيمة الاشتراك الشهري.',
+    'يتم تنسيق مواعيد التصوير مسبقاً مع إدارة العميل.',
+    'يتم تنفيذ الأعمال وفق الخطة التسويقية المعتمدة.',
+    'يتم تحديد عدد التصاميم والفيديوهات وزيارات التصوير وفق الاتفاق.',
+    'تُحتسب الخدمات الإضافية خارج نطاق الاتفاق بشكل منفصل.'
+  ])
+});
+
 function paintQuotes(host, unsubs, clients, canManage) {
   host.innerHTML = `<div id="qt-list" class="mt-4">
     ${'<div class="skeleton skeleton--row"></div>'.repeat(3)}</div>`;
@@ -565,14 +603,17 @@ function paintQuotes(host, unsubs, clients, canManage) {
 
 /* --------------------------------------------------------- quote modal */
 
-function openQuoteModal(clients, quote = null) {
+export function openQuoteModal(clients, quote = null, template = null) {
   const isEdit = !!quote;
+  // What the form starts from: the saved quote when editing, the ready-made
+  // offer when one was asked for, otherwise a blank form.
+  const seed = quote || template;
   const agency = companyProfile().agencyName;
   const issue = quote?.issueDate || toDateInput(new Date());
   const validUntil = quote ? (quote.validUntil || '')
-    : toDateInput(new Date(Date.now() + QUOTE_VALIDITY * 86_400_000));
-  const items = quote?.items?.length
-    ? quote.items
+    : toDateInput(new Date(Date.now() + (template?.validDays ?? QUOTE_VALIDITY) * 86_400_000));
+  const items = seed?.items?.length
+    ? seed.items
     : [{ description: 'باقة الخدمات الشهرية', quantity: 1, unitPrice: 0 }];
 
   const lineRow = (item, index) => `
@@ -591,7 +632,7 @@ function openQuoteModal(clients, quote = null) {
     </tr>`;
 
   openModal({
-    title: isEdit ? `تعديل عرض السعر ${esc(quote.quoteNo || '')}` : 'عرض سعر جديد',
+    title: isEdit ? `تعديل عرض السعر ${esc(quote.quoteNo || '')}` : template ? 'عرض سعر جاهز' : 'عرض سعر جديد',
     size: 'lg',
     bodyHTML: `
       <div class="form-grid">
@@ -600,13 +641,13 @@ function openQuoteModal(clients, quote = null) {
           <select class="select" id="q-client">
             <option value="">— عميل جديد (اكتب الاسم) —</option>
             ${clients.map((c) => `<option value="${attr(c.id)}"
-              ${quote?.clientId === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+              ${seed?.clientId === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
           </select>
         </div>
         <div class="field">
           <label class="field__label" for="q-client-name">اسم العميل <span class="req">*</span></label>
           <input class="input" id="q-client-name" maxlength="200"
-                 value="${attr(quote?.clientName || '')}" placeholder="اسم الشركة أو الشخص">
+                 value="${attr(seed?.clientName || '')}" placeholder="اسم الشركة أو الشخص">
         </div>
         <div class="field">
           <label class="field__label" for="q-issue">تاريخ العرض <span class="req">*</span></label>
@@ -619,17 +660,17 @@ function openQuoteModal(clients, quote = null) {
         <div class="field field--full">
           <label class="field__label" for="q-subject">الموضوع</label>
           <input class="input" id="q-subject" maxlength="300"
-                 value="${attr(quote?.subject ?? `عرض سعر نطاق الخدمات الشهرية المقدمة من ${agency}`)}">
+                 value="${attr(seed?.subject ?? `عرض سعر نطاق الخدمات الشهرية المقدمة من ${agency}`)}">
         </div>
         <div class="field field--full">
           <label class="field__label" for="q-intro">المقدمة</label>
-          <textarea class="textarea" id="q-intro" rows="2" maxlength="2000">${esc(quote?.intro ??
+          <textarea class="textarea" id="q-intro" rows="2" maxlength="2000">${esc(seed?.intro ??
             'يسرّنا أن نقدّم لكم عرض السعر التالي، آملين أن ينال إعجابكم ويكون بداية لتعاون مثمر.')}</textarea>
         </div>
         <div class="field field--full">
           <label class="field__label" for="q-services">نطاق الخدمات <span class="fs-xs text-muted">— خدمة في كل سطر</span></label>
           <textarea class="textarea" id="q-services" rows="5" maxlength="6000"
-                    placeholder="إدارة حسابات التواصل الاجتماعي&#10;تصميم 12 منشوراً شهرياً&#10;إنتاج 4 فيديوهات ريلز">${esc((quote?.services || []).join('\n'))}</textarea>
+                    placeholder="إدارة حسابات التواصل الاجتماعي&#10;تصميم 12 منشوراً شهرياً&#10;إنتاج 4 فيديوهات ريلز">${esc((seed?.services || []).join('\n'))}</textarea>
         </div>
       </div>
 
@@ -648,11 +689,11 @@ function openQuoteModal(clients, quote = null) {
         <div class="field">
           <label class="field__label" for="q-discount">الخصم (د.أ)</label>
           <input class="input ltr" id="q-discount" type="number" min="0" step="0.01"
-                 value="${((quote?.discount || 0) / 100).toFixed(2)}">
+                 value="${((seed?.discount || 0) / 100).toFixed(2)}">
         </div>
         <div class="field">
           <label class="field__label" for="q-billing">ملخص العرض <span class="fs-xs text-muted">— اختياري</span></label>
-          <input class="input" id="q-billing" maxlength="300" value="${attr(quote?.billingNote || '')}"
+          <input class="input" id="q-billing" maxlength="300" value="${attr(seed?.billingNote || '')}"
                  placeholder="600 دينار أردني لمدة 3 شهور">
         </div>
       </div>
@@ -667,7 +708,7 @@ function openQuoteModal(clients, quote = null) {
       <div class="field mt-4">
         <label class="field__label" for="q-terms">الشروط والأحكام <span class="fs-xs text-muted">— شرط في كل سطر</span></label>
         <textarea class="textarea" id="q-terms" rows="4" maxlength="8000">${esc(
-          (quote?.terms ?? DEFAULT_QUOTE_TERMS).join('\n'))}</textarea>
+          (seed?.terms ?? DEFAULT_QUOTE_TERMS).join('\n'))}</textarea>
       </div>`,
     footerHTML: `
       <button class="btn btn--ghost" data-modal-close>إلغاء</button>
@@ -786,7 +827,8 @@ function openQuoteModal(clients, quote = null) {
           const result = await callFn('saveQuote', data);
           toastSuccess(isEdit ? 'تم حفظ عرض السعر.' : `تم إنشاء عرض السعر ${result.quoteNo}.`);
           api.close();
-          if (!isEdit) {
+          // From the documents page the new paper simply appears in its list.
+          if (!isEdit && !location.hash.startsWith('#/documents')) {
             localStorage.setItem(VIEW_KEY, 'quotes');
             if (!location.hash.includes('tab=quotes')) location.hash = '#/finance?tab=quotes';
           }
@@ -1524,7 +1566,7 @@ function promptReason(title, message) {
 
 /* ------------------------------------------------------- invoice modal */
 
-function openInvoiceModal(clients, contract = null) {
+export function openInvoiceModal(clients, contract = null) {
   let items = contract
     ? [{ description: contract.title, quantity: 1, unitPrice: contract.value }]
     : [{ description: '', quantity: 1, unitPrice: 0 }];
@@ -1683,7 +1725,7 @@ function openInvoiceModal(clients, contract = null) {
 
 /* ------------------------------------------------------ contract modal */
 
-function openContractModal(clients, contract = null) {
+export function openContractModal(clients, contract = null) {
   const isEdit = !!contract;
   openModal({
     title: isEdit ? 'تعديل العقد' : 'عقد جديد',

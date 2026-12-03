@@ -249,7 +249,7 @@ function headerHTML(profile, state, isSelf) {
  * What the system already knows — name, job, salary, start date, leave and
  * hours — is filled in to begin with.
  */
-async function openEmploymentContract(profile) {
+export async function openEmploymentContract(profile) {
   const [settings, salary] = await Promise.all([
     getOne('settings', 'app').catch(() => null),
     can(session.claims, 'employees.viewSalary')

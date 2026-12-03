@@ -66,3 +66,6 @@ tmp/
 # numbers. This repository is public, so they stay local. Ignored rather than
 # merely untracked, so a `git add -A` cannot sweep them in by accident.
 saraya-id-badges/
+
+# Local Netlify folder
+.netlify

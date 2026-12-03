@@ -1,0 +1,349 @@
+/**
+ * Official papers, gathered where documents live: the ready-made and saved
+ * quotations, invoices, client contracts, employment contracts and monthly
+ * client reports.
+ *
+ * Every saved paper can be printed or exported as a PDF. Quotations and
+ * contracts can be edited. Invoices cannot: they are the accounts, and the
+ * database refuses writes to them from the browser — a wrong invoice is
+ * cancelled on the finance page and reissued.
+ */
+
+import { session } from './auth.js';
+import { can } from './permissions.js';
+import {
+  $, esc, attr, refreshIcons, render as mount, emptyState, setBusy, on
+} from './utils/dom.js';
+import { toastError, reportError } from './utils/toast.js';
+import { openModal } from './utils/modal.js';
+import {
+  col, query, orderBy, limit, onSnapshot, getOne, getMany, getDirectory
+} from './utils/api.js';
+import { formatMinor, toDateInput } from './utils/format.js';
+import { clientTasksQuery } from './utils/task-model.js';
+import {
+  buildInvoiceSheet, buildContractSheet, buildQuoteSheet, primeCompanyProfile, downloadPdf, printSheet
+} from './utils/pdf.js';
+import {
+  openQuoteModal, openContractModal, openInvoiceModal, READY_QUOTE,
+  QUOTE_STATUS, INVOICE_STATUS, BILLING_CYCLES
+} from './finance.js';
+
+const KIND = {
+  quote:    { ar: 'عرض سعر',  icon: 'file-text' },
+  invoice:  { ar: 'فاتورة',   icon: 'receipt' },
+  contract: { ar: 'عقد عميل', icon: 'file-signature' }
+};
+
+export async function renderPapers(container, ctx) {
+  const canFinance = can(session.claims, 'finance.view');
+  const canManage = can(session.claims, 'finance.manage');
+  const canEmployment = can(session.claims, 'employees.edit');
+  const canReport = can(session.claims, 'clients.view');
+
+  // What this person may make. The saved list below is shown to whoever may
+  // read the finance records; each maker needs its own permission.
+  const makers = [
+    canManage && { key: 'ready-quote', icon: 'sparkles', title: 'عرض سعر جاهز', badge: 'جاهز',
+      text: 'نطاق خدمات شهرية جاهز. اختر العميل وعدّل ما تريد قبل الحفظ.' },
+    canManage && { key: 'quote', icon: 'file-text', title: 'عرض سعر جديد',
+      text: 'عرض سعر يُكتب من الصفر.' },
+    canManage && { key: 'contract', icon: 'file-signature', title: 'عقد عميل',
+      text: 'باقة خدمات بمدة ودورة دفع.' },
+    canManage && { key: 'invoice', icon: 'receipt', title: 'فاتورة',
+      text: 'فاتورة لعميل بالبنود.' },
+    canEmployment && { key: 'employment', icon: 'user-check', title: 'عقد عمل لموظف',
+      text: 'يُعبّأ من بيانات الموظف، ويُطبع أو يُصدَّر PDF.' },
+    canReport && { key: 'report', icon: 'bar-chart-3', title: 'تقرير شهري لعميل',
+      text: 'ملخص أعمال العميل لشهر محدد.' }
+  ].filter(Boolean);
+
+  const [clients, directory] = await Promise.all([
+    getMany(query(col('clients'), orderBy('name'), limit(300))).catch(() => []),
+    getDirectory().catch(() => [])
+  ]);
+  const people = Object.fromEntries(directory.map((u) => [u.id, u]));
+  const clientOf = (id) => clients.find((c) => c.id === id) || null;
+
+  container.innerHTML = `
+    <div class="page__inner">
+      <div class="page-head">
+        <div>
+          <div class="page-head__title">المستندات والطلبات</div>
+          <div class="page-head__sub">الأوراق الرسمية: عروض الأسعار والفواتير والعقود والتقارير</div>
+        </div>
+      </div>
+
+      <div class="tabs mb-4">
+        <a class="tab" href="#/documents">الطلبات</a>
+        <a class="tab is-active" href="#/documents?tab=papers">الأوراق الرسمية</a>
+      </div>
+
+      ${makers.length ? `
+        <div class="fw-700 mb-3">إنشاء ورقة جديدة</div>
+        <div class="grid grid-4 mb-4" id="pp-make">
+          ${makers.map((m) => `
+            <button class="card" data-make="${attr(m.key)}" style="text-align:start;cursor:pointer">
+              <span class="stat__icon" style="background:var(--bg-inset);color:var(--yellow)">
+                <i data-lucide="${attr(m.icon)}"></i></span>
+              <div class="fw-700 mt-3">${esc(m.title)}
+                ${m.badge ? `<span class="badge badge--brand">${esc(m.badge)}</span>` : ''}</div>
+              <div class="fs-xs text-muted">${esc(m.text)}</div>
+            </button>`).join('')}
+        </div>` : ''}
+
+      ${canFinance ? `
+        <div class="flex items-center justify-between gap-3 mb-3" style="flex-wrap:wrap">
+          <div class="fw-700">الأوراق المحفوظة</div>
+          <select class="select" id="pp-kind" aria-label="نوع الورقة">
+            <option value="all">كل الأوراق</option>
+            ${Object.entries(KIND).map(([k, v]) => `<option value="${k}">${esc(v.ar)}</option>`).join('')}
+          </select>
+        </div>
+        <div id="pp-list">${'<div class="skeleton skeleton--row"></div>'.repeat(3)}</div>` : ''}
+    </div>`;
+
+  refreshIcons(container);
+
+  const unsubs = [];
+
+  $('#pp-make', container)?.addEventListener('click', (e) => {
+    const card = e.target.closest('[data-make]');
+    if (card) make(card.dataset.make);
+  });
+
+  function make(key) {
+    if (key === 'ready-quote') return openQuoteModal(clients, null, READY_QUOTE);
+    if (key === 'quote') return openQuoteModal(clients);
+    if (key === 'contract') return openContractModal(clients);
+    if (key === 'invoice') return openInvoiceModal(clients);
+
+    if (key === 'employment') {
+      return pick({
+        title: 'عقد عمل لموظف',
+        label: 'الموظف',
+        empty: 'لا يوجد موظفون بعد.',
+        options: directory
+          .filter((u) => u.status !== 'disabled')
+          .sort((a, b) => (a.displayName || '').localeCompare(b.displayName || '', 'ar'))
+          .map((u) => ({ value: u.id, label: u.displayName || u.username || u.id })),
+        action: 'متابعة',
+        onPick: async (uid) => {
+          const profile = await getOne('users', uid);
+          if (!profile) throw new Error('الموظف غير موجود.');
+          const { openEmploymentContract } = await import('./employee-profile.js');
+          await openEmploymentContract(profile);
+        }
+      });
+    }
+
+    if (key === 'report') {
+      return pick({
+        title: 'تقرير شهري لعميل',
+        label: 'العميل',
+        empty: 'لا يوجد عملاء بعد.',
+        options: clients.map((c) => ({ value: c.id, label: c.name || c.id })),
+        action: 'متابعة',
+        onPick: async (clientId) => {
+          const client = clientOf(clientId);
+          if (!client) throw new Error('العميل غير موجود.');
+          const tasks = (await getMany(clientTasksQuery(client.id))).filter((t) => !t.deleted);
+          const { openMonthlyReport } = await import('./client-profile.js');
+          openMonthlyReport(client, tasks, people);
+        }
+      });
+    }
+  }
+
+  if (!canFinance) return teardown;
+
+  /* ----------------------------------------------------- saved papers list */
+
+  const data = { quote: [], invoice: [], contract: [] };
+  let shown = [];
+
+  const today = toDateInput(new Date());
+
+  function rowsOf() {
+    const rows = [
+      ...data.quote.map((q) => ({
+        kind: 'quote', id: q.id, raw: q, clientId: q.clientId,
+        number: q.quoteNo, party: q.clientName, date: q.issueDate, amount: q.total,
+        status: QUOTE_STATUS[q.status] || QUOTE_STATUS.draft,
+        editable: canManage
+      })),
+      ...data.invoice.map((inv) => ({
+        kind: 'invoice', id: inv.id, raw: inv, clientId: inv.clientId,
+        number: inv.invoiceNo, party: inv.clientName, date: inv.issueDate, amount: inv.total,
+        status: INVOICE_STATUS[inv.status] || { ar: inv.status || '—', badge: '' },
+        editable: false
+      })),
+      ...data.contract.map((c) => ({
+        kind: 'contract', id: c.id, raw: c, clientId: c.clientId,
+        number: c.contractNo, party: c.clientName, date: c.startDate, amount: c.value,
+        status: c.endDate && c.endDate < today
+          ? { ar: 'منتهٍ', badge: 'danger' }
+          : { ar: 'ساري', badge: 'success' },
+        editable: canManage
+      }))
+    ];
+    return rows.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  }
+
+  function paintList() {
+    const list = $('#pp-list', container);
+    if (!list) return;
+    const kind = $('#pp-kind', container).value;
+    shown = rowsOf().filter((r) => kind === 'all' || r.kind === kind);
+
+    if (!shown.length) {
+      mount(list, emptyState({
+        icon: 'files', title: 'لا توجد أوراق بعد',
+        text: canManage ? 'أنشئ أول ورقة من الأزرار في الأعلى.' : ''
+      }));
+      return;
+    }
+
+    list.innerHTML = `
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr>
+            <th>النوع</th><th>الرقم</th><th>الطرف</th><th>التاريخ</th>
+            <th>المبلغ</th><th>الحالة</th><th></th>
+          </tr></thead>
+          <tbody>${shown.map((r) => `
+            <tr>
+              <td><span class="flex items-center gap-2">
+                <i data-lucide="${attr(KIND[r.kind].icon)}" class="icon-sm"></i>${esc(KIND[r.kind].ar)}</span></td>
+              <td class="is-strong ltr">${esc(r.number || '—')}</td>
+              <td>${r.clientId
+                ? `<a href="#/clients/${attr(r.clientId)}">${esc(r.party || '')}</a>`
+                : esc(r.party || '—')}</td>
+              <td class="num">${esc(r.date || '—')}</td>
+              <td class="num fw-700">${esc(formatMinor(r.amount || 0))}</td>
+              <td><span class="${r.status.badge ? `badge badge--${attr(r.status.badge)}` : 'badge'}">${esc(r.status.ar)}</span></td>
+              <td>
+                <div class="flex gap-1" style="justify-content:flex-end">
+                  <button class="btn btn--ghost btn--icon btn--sm" data-pp="print"
+                          data-kind="${attr(r.kind)}" data-id="${attr(r.id)}" title="طباعة">
+                    <i data-lucide="printer"></i></button>
+                  <button class="btn btn--ghost btn--icon btn--sm" data-pp="pdf"
+                          data-kind="${attr(r.kind)}" data-id="${attr(r.id)}" title="تصدير PDF">
+                    <i data-lucide="file-down"></i></button>
+                  ${r.editable ? `
+                    <button class="btn btn--ghost btn--icon btn--sm" data-pp="edit"
+                            data-kind="${attr(r.kind)}" data-id="${attr(r.id)}" title="تعديل">
+                      <i data-lucide="pencil"></i></button>` : ''}
+                  ${r.kind === 'invoice' ? `
+                    <a class="btn btn--ghost btn--icon btn--sm" href="#/finance/${attr(r.id)}" title="فتح الفاتورة">
+                      <i data-lucide="external-link"></i></a>` : ''}
+                </div>
+              </td>
+            </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>`;
+    refreshIcons(list);
+  }
+
+  async function sheetFor(paper) {
+    await primeCompanyProfile();
+    const client = clientOf(paper.clientId);
+    if (paper.kind === 'quote') return buildQuoteSheet(paper.raw, { client });
+    if (paper.kind === 'invoice') {
+      const meta = INVOICE_STATUS[paper.raw.status] || {};
+      return buildInvoiceSheet(paper.raw, {
+        statusLabel: meta.ar || paper.raw.status,
+        statusTone: meta.badge || 'neutral',
+        client
+      });
+    }
+    return buildContractSheet(paper.raw, {
+      billingCycleLabel: BILLING_CYCLES[paper.raw.billingCycle] || paper.raw.billingCycle
+    });
+  }
+
+  const listEl = $('#pp-list', container);
+  unsubs.push(on(listEl, 'click', '[data-pp]', async (e, node) => {
+    const paper = shown.find((r) => r.kind === node.dataset.kind && r.id === node.dataset.id);
+    if (!paper) return;
+
+    if (node.dataset.pp === 'edit') {
+      if (paper.kind === 'quote') openQuoteModal(clients, paper.raw);
+      else openContractModal(clients, paper.raw);
+      return;
+    }
+
+    setBusy(node, true);
+    try {
+      const sheet = await sheetFor(paper);
+      if (node.dataset.pp === 'print') printSheet(sheet);
+      else await downloadPdf(sheet, `luma-${paper.kind}-${paper.number || paper.id.slice(0, 6)}`);
+    } catch (err) {
+      reportError(err, 'paper-export');
+    } finally {
+      setBusy(node, false);
+    }
+  }));
+
+  $('#pp-kind', container).addEventListener('change', paintList);
+
+  // Three archives, each read newest first, painted together.
+  [
+    ['quote', query(col('quotes'), orderBy('issueDate', 'desc'), limit(200))],
+    ['invoice', query(col('invoices'), orderBy('issueDate', 'desc'), limit(200))],
+    ['contract', query(col('contracts'), orderBy('startDate', 'desc'), limit(200))]
+  ].forEach(([kind, q]) => unsubs.push(onSnapshot(q,
+    (snap) => {
+      data[kind] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      paintList();
+    },
+    (err) => mount($('#pp-list', container), emptyState({
+      icon: 'shield-alert', title: 'تعذّر تحميل الأوراق', text: err.message
+    }))
+  )));
+
+  function teardown() {
+    unsubs.forEach((fn) => { try { fn(); } catch {} });
+  }
+  return teardown;
+}
+
+/**
+ * A small dialog that asks which client or employee a paper is for, then
+ * hands the choice on. The picker closes only once the next step has opened.
+ */
+function pick({ title, label, empty, options, action, onPick }) {
+  if (!options.length) {
+    toastError(empty);
+    return;
+  }
+  openModal({
+    title,
+    size: 'sm',
+    bodyHTML: `
+      <div class="field">
+        <label class="field__label" for="pp-pick">${esc(label)}</label>
+        <select class="select" id="pp-pick">
+          ${options.map((o) => `<option value="${attr(o.value)}">${esc(o.label)}</option>`).join('')}
+        </select>
+      </div>`,
+    footerHTML: `
+      <button class="btn btn--ghost" data-modal-close>إلغاء</button>
+      <button class="btn btn--primary" id="pp-pick-go">${esc(action)}</button>`,
+    onMount: (api) => {
+      api.$('#pp-pick-go').addEventListener('click', async () => {
+        const button = api.$('#pp-pick-go');
+        setBusy(button, true);
+        try {
+          await onPick(api.$('#pp-pick').value);
+          api.close();
+        } catch (err) {
+          reportError(err, 'papers-pick');
+        } finally {
+          setBusy(button, false);
+        }
+      });
+    }
+  });
+}
