@@ -468,6 +468,16 @@
 .doc-sheet--quote .doc-sign__line { height: 26px; }
 .doc-sheet--quote .doc-sheet__footer { padding: 10px 0 16px; }
 
+/* The total reads as one phrase with its figure: the label sits beside the
+   amount instead of at the far end of the row. */
+.doc-sheet--quote .doc-totals__row--grand { justify-content: flex-start; gap: 14px; }
+
+/* The client's name sits on the signature's own row, opposite its role, rather
+   than underneath it. The line below is still the one to sign on. */
+.doc-sheet--quote .doc-sign { display: grid; grid-template-columns: 1fr 1fr; column-gap: 8px; row-gap: 8px; align-items: baseline; }
+.doc-sheet--quote .doc-sign__name { min-height: 0; text-align: left; }
+.doc-sheet--quote .doc-sign__line { grid-column: 1 / -1; }
+
 @media print {
   /* The page has no margin of its own when printed, so the sheet supplies it:
      a little air above the letterhead and below the footer, the same side

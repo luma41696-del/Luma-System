@@ -337,7 +337,7 @@ export function buildReportSheet({ title, subtitle, periodLabel, employee = {}, 
 const TONE_CLASS = { success: 'approved', danger: 'rejected', warning: 'pending', neutral: 'neutral' };
 const toneClass = (tone) => TONE_CLASS[tone] || 'neutral';
 
-function itemsTable(items, { quantityLabel = 'الكمية', unitPriceLabel = 'سعر الوحدة' } = {}) {
+function itemsTable(items, { quantityLabel = 'الكمية', quantityUnit = '', unitPriceLabel = 'سعر الوحدة' } = {}) {
   return `
     <table class="doc-table">
       <colgroup><col><col style="width:70px"><col style="width:120px"><col style="width:120px"></colgroup>
@@ -348,7 +348,7 @@ function itemsTable(items, { quantityLabel = 'الكمية', unitPriceLabel = '�
       <tbody>${(items || []).map((it) => `
         <tr>
           <td>${esc(it.description)}</td>
-          <td class="num">${esc(String(it.quantity))}</td>
+          <td class="num">${esc(String(it.quantity))}${quantityUnit ? ` ${esc(quantityUnit)}` : ''}</td>
           <td class="num">${esc(formatMinor(it.unitPrice))}</td>
           <td class="num">${esc(formatMinor(it.total ?? Math.round(it.quantity * it.unitPrice)))}</td>
         </tr>`).join('')}
@@ -588,7 +588,7 @@ export function buildQuoteSheet(quote, { client = null } = {}) {
         : ''}
 
       ${section('العرض المالي', `
-        ${itemsTable(quote.items, { quantityLabel: 'العدد', unitPriceLabel: 'سعر الاشتراك' })}
+        ${itemsTable(quote.items, { quantityLabel: 'المدة', quantityUnit: 'شهور', unitPriceLabel: 'سعر الاشتراك' })}
         <div class="doc-summary">
           <div class="doc-summary__note"></div>
           <div class="doc-totals">
