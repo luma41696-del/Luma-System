@@ -389,6 +389,7 @@ node functions/scripts/seed-demo.js --reset
 
 ## 10. مستندات إضافية
 
+- [`VERCEL.md`](VERCEL.md) — النشر على Vercel (الواجهة والدوال)
 - [`DEPLOYMENT.md`](DEPLOYMENT.md) — خطوات النشر التفصيلية واستكشاف الأخطاء
 - [`SECURITY-CHECKLIST.md`](SECURITY-CHECKLIST.md) — قائمة التحقق الأمني
 - [`TESTING-CHECKLIST.md`](TESTING-CHECKLIST.md) — قائمة اختبار القبول

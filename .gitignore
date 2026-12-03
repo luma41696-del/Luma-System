@@ -60,6 +60,7 @@ dist/
 build/
 tmp/
 .cache/
+.vercel/
 
 # --- client deliverables, deliberately not in this repo -----------------------
 # Saraya ID badges: print-ready staff cards carrying real names and employee

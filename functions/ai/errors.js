@@ -15,7 +15,7 @@ const { HttpsError } = require('firebase-functions/v2/https');
  * `instanceof`.
  *
  * The repository carries two copies of firebase-functions — one at the root
- * for the Netlify bundle, one under functions/ — and an error built by one is
+ * for the Vercel bundle, one under functions/ — and an error built by one is
  * not an `instanceof` the other's class. Under `instanceof` a deliberate
  * "permission-denied" would be swallowed and re-reported as a generic
  * failure, depending only on which copy the bundler happened to resolve.

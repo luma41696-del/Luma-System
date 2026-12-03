@@ -968,7 +968,7 @@ async function aiTab(host) {
               <span class="kv__v ltr fs-xs">${esc(p.envKey)}</span>
             </div>`).join('')}
           <p class="fs-xs text-muted mt-2">
-            لإضافة مفتاح: أضف المتغيّر في Netlify ثم أعد النشر — سيظهر المزوّد جاهزاً هنا.
+            لإضافة مفتاح: أضف المتغيّر في Vercel ثم أعد النشر — سيظهر المزوّد جاهزاً هنا.
           </p>
         </div>
       </div>`;

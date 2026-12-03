@@ -1,11 +1,11 @@
 /**
  * The public WhatsApp webhook.
  *
- * Its own Netlify function rather than a route on the callable adapter: Meta
+ * Its own function rather than a route on the callable adapter: Meta
  * verifies the endpoint with a GET, and that adapter answers everything but
  * POST with 405. It also speaks the callable protocol, which Meta does not.
  *
- * Endpoint: /.netlify/functions/whatsapp
+ * Endpoint: /api/whatsapp  (served by api/whatsapp.js)
  *   GET   — the one-time verification handshake
  *   POST  — inbound messages, signature-checked before anything is parsed
  */
@@ -14,8 +14,8 @@
 
 const {
   verifySignature, handleVerification, extractMessages
-} = require('../../functions/whatsapp/webhook');
-const { storeIncoming } = require('../../functions/whatsapp/store');
+} = require('../functions/whatsapp/webhook');
+const { storeIncoming } = require('../functions/whatsapp/store');
 
 const text = (statusCode, body) => ({
   statusCode,

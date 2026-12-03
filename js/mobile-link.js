@@ -25,7 +25,7 @@ const SCHEME = 'luma-pair:1:';
  * Where the phone should send its calls.
  *
  * The app ships with no server address configured, on purpose. This deployment
- * might be on Netlify, on Firebase Hosting, or on a laptop on the office
+ * might be on Vercel, on Firebase Hosting, or on a laptop on the office
  * network, and asking someone to type a URL into a phone is exactly the
  * friction the QR exists to remove — so the code carries the answer.
  *

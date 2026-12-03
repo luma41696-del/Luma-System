@@ -1,12 +1,12 @@
 /**
- * Self-test for the Netlify adapter.
+ * Self-test for the API adapter.
  *
  * Proves the Express shim really drives the firebase-functions onCall handlers:
  * that the registry is built, that unauthenticated calls are rejected by the
  * handler's own token check (not by us), and that a valid token reaches the
  * business logic.
  *
- *   node netlify/functions/_selftest.js
+ *   node server/selftest.js
  *
  * Point it at the emulators for a live check:
  *   FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099
@@ -14,7 +14,7 @@
 
 'use strict';
 
-const api = require('./api');
+const api = require('./callables');
 
 let pass = 0, fail = 0;
 const t = (name, ok, extra = '') => {
@@ -25,7 +25,7 @@ const t = (name, ok, extra = '') => {
 function call(name, { token, data = {}, method = 'POST' } = {}) {
   return api.handler({
     httpMethod: method,
-    path: `/.netlify/functions/api/${name}`,
+    path: `/api/${name}`,
     headers: token ? { Authorization: `Bearer ${token}`, 'content-type': 'application/json' }
                    : { 'content-type': 'application/json' },
     body: JSON.stringify({ data }),

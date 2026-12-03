@@ -31,7 +31,7 @@ const { providerError } = require('./errors');
 const opts = { region: REGION, cors: true, secrets: AI_SECRETS };
 
 /**
- * Netlify kills the handler at 26s (netlify.toml [functions.api]). Aborting at
+ * Vercel kills the handler at 26s (vercel.json maxDuration). Aborting at
  * 25 leaves just enough to write the audit entry and return a real error
  * instead of the platform's opaque one.
  */

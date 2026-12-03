@@ -25,7 +25,7 @@ const MAX_REDIRECTS = 3;
  * Loopback, link-local (which is where cloud metadata lives), and the private
  * ranges. A public name that resolves into one of these still gets through
  * this check — DNS is resolved by fetch, not here — which is why the deploy
- * target matters: on Netlify this runs outside any VPC, so there is no
+ * target matters: on Vercel this runs outside any VPC, so there is no
  * private network for a rebinding trick to reach.
  */
 const BLOCKED_HOST = /^(localhost|.*\.local|.*\.internal)$/i;

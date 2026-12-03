@@ -138,6 +138,8 @@ firebase deploy --only hosting
 
 الرابط: `https://luma-web-d3550.web.app`
 
+للنشر على Vercel بدلاً من Firebase Hosting (الواجهة + الدوال) راجع [`VERCEL.md`](VERCEL.md).
+
 ---
 
 ## 6. الحساب الإداري الأول

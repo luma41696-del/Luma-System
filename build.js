@@ -72,20 +72,20 @@ function copyDir(src, dest, stats) {
  * Inject the public client keys from the build environment.
  *
  * These are *public* identifiers (a reCAPTCHA site key and a VAPID public key),
- * not secrets — but keeping them in Netlify's environment rather than in the
+ * not secrets — but keeping them in Vercel's environment rather than in the
  * committed HTML means each deploy target can carry its own values.
  *
- *   Netlify → Site settings → Environment variables
+ *   Vercel → Project → Settings → Environment Variables
  *     LUMA_APPCHECK_SITE_KEY = 6L...
  *     LUMA_FCM_VAPID_KEY     = BL...
  */
 function injectKeys(html) {
   const appCheck = process.env.LUMA_APPCHECK_SITE_KEY || '';
   const vapid = process.env.LUMA_FCM_VAPID_KEY || '';
-  // On Netlify the privileged handlers run as a Netlify Function rather than a
-  // Cloud Function, so the client is told where to send callable requests.
-  // NETLIFY is set automatically during a Netlify build.
-  const apiBase = process.env.LUMA_API_BASE || (process.env.NETLIFY ? '/api' : '');
+  // On Vercel the privileged handlers run as a Vercel Function (api/) rather
+  // than a Cloud Function, so the client is told where to send callable requests.
+  // VERCEL is set automatically during a Vercel build.
+  const apiBase = process.env.LUMA_API_BASE || (process.env.VERCEL ? '/api' : '');
 
   if (!appCheck && !vapid && !apiBase) return html;
 

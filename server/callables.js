@@ -1,5 +1,5 @@
 /**
- * Netlify Functions adapter for the Firebase callables.
+ * Serves the Firebase callables over HTTP for the Vercel deployment.
  *
  * Cloud Functions require the Blaze plan, so on the free tier the same handlers
  * run here instead. Nothing in functions/ is rewritten: a `firebase-functions`
@@ -7,12 +7,15 @@
  * the request/response pair it expects and lets it do its own work — including
  * verifying the caller's Firebase ID token and mapping HttpsError codes.
  *
+ * Vercel reaches this module through api/[...path].js, which turns the incoming
+ * request into the event shape used here (see server/vercel-bridge.js).
+ *
  * That matters for security: the permission checks, the privilege-escalation
  * guard and the audit log are the exact same code that would run on Firebase.
  *
  * Protocol (identical to the Firebase callable protocol, so the browser SDK
  * shape is preserved):
- *   POST /.netlify/functions/api/<name>
+ *   POST /api/<name>
  *   Authorization: Bearer <firebase id token>
  *   { "data": { ... } }            ->  { "result": { ... } }
  *                                  ->  { "error": { "status": "...", "message": "..." } }
@@ -22,35 +25,35 @@
 
 /*
  * These requires are deliberately static string literals.
- * Netlify bundles functions with esbuild, which can only follow imports it can
- * see at build time — a computed `require(path.join(...))` is invisible to it,
- * so the handlers would be missing at runtime and every call would 500.
+ * Vercel traces a function's imports at build time (file tracing), so only a
+ * literal require() is guaranteed to be bundled. A computed
+ * `require(path.join(...))` would be invisible to the tracer, the handlers
+ * would be missing at runtime and every call would 500.
  *
  * Only the callables are pulled in; Firestore triggers and scheduled jobs
  * cannot be served over HTTP.
  */
 const modules = [
-  require('../../functions/auth'),
-  require('../../functions/encryption'),
-  require('../../functions/deletion'),
-  require('../../functions/pdf'),
-  // Static paths only — esbuild bundles what it can see, and a computed
-  // require() would leave these out of the deployed function.
-  require('../../functions/finance'),
-  require('../../functions/finance/expenses'),
-  require('../../functions/finance/treasury'),
-  require('../../functions/finance/payroll'),
-  require('../../functions/ai'),
-  require('../../functions/ai/task-assistant'),
-  require('../../functions/ai/text-polish'),
-  require('../../functions/ai/manager'),
-  require('../../functions/ai/settings'),
-  require('../../functions/ai/image'),
-  require('../../functions/whatsapp/analyse'),
-  require('../../functions/mobile/pairing'),
+  require('../functions/auth'),
+  require('../functions/encryption'),
+  require('../functions/deletion'),
+  require('../functions/pdf'),
+  // Static paths only — a computed require() would leave these out of the deployed function.
+  require('../functions/finance'),
+  require('../functions/finance/expenses'),
+  require('../functions/finance/treasury'),
+  require('../functions/finance/payroll'),
+  require('../functions/ai'),
+  require('../functions/ai/task-assistant'),
+  require('../functions/ai/text-polish'),
+  require('../functions/ai/manager'),
+  require('../functions/ai/settings'),
+  require('../functions/ai/image'),
+  require('../functions/whatsapp/analyse'),
+  require('../functions/mobile/pairing'),
   // Firestore triggers cannot be served over HTTP, so this callable does the
   // notification fan-out they would have done.
-  require('../../functions/notifications/dispatch')
+  require('../functions/notifications/dispatch')
 ];
 
 /** name -> onCall handler */
@@ -93,9 +96,9 @@ function makeReq(event, bodyText) {
     // firebase-functions reads the bearer token through these.
     header: get,
     get,
-    // The client IP ends up in the audit log; only ever taken from the edge.
-    ip: headers['x-nf-client-connection-ip'] || headers['x-forwarded-for'] || null,
-    connection: { remoteAddress: headers['x-nf-client-connection-ip'] || null }
+    // The client IP ends up in the audit log. Vercel sets x-forwarded-for at the edge.
+    ip: headers['x-forwarded-for'] || null,
+    connection: { remoteAddress: headers['x-forwarded-for'] || null }
   };
 }
 
@@ -174,7 +177,7 @@ exports.handler = async (event) => {
     return { statusCode: 204, headers: CORS, body: '' };
   }
 
-  // /.netlify/functions/api/<name>  — or  ?fn=<name>
+  // /api/<name>  — or  ?fn=<name>
   const segments = String(event.path || '').split('/').filter(Boolean);
   const name = (event.queryStringParameters && event.queryStringParameters.fn) ||
     segments[segments.length - 1];
@@ -234,7 +237,7 @@ exports.handler = async (event) => {
     let hint = 'حدث خطأ في الخادم.';
 
     if (/Cannot find module/i.test(text)) {
-      hint = 'ملفات الخادم غير مكتملة في النشر. تحقق من included_files في netlify.toml.';
+      hint = 'ملفات الخادم غير مكتملة في النشر. راجع سجل البناء في Vercel.';
     } else if (/NOT_FOUND|database \(default\) does not exist|5 NOT_FOUND/i.test(text)) {
       hint = 'قاعدة بيانات Firestore غير مُنشأة في مشروع Firebase. أنشئها من الـ Console ثم أعد المحاولة.';
     } else if (/PERMISSION_DENIED|permission_denied|IAM/i.test(text)) {
@@ -262,7 +265,7 @@ exports.health = async () => {
     firestore: 'unknown'
   };
   try {
-    const { db } = require('../../functions/lib/admin');
+    const { db } = require('../functions/lib/admin');
     await db.collection('_health').limit(1).get();
     report.firestore = 'ok';
   } catch (err) {

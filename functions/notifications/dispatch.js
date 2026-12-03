@@ -3,7 +3,7 @@
  *
  * The triggers in index.js are the right way to do this and they stay. But
  * they need the Blaze plan, and on the free tier the callables are served by a
- * Netlify function instead — which can only answer HTTP, so nothing in this
+ * Vercel function instead — which can only answer HTTP, so nothing in this
  * system reacts to a document being written. The result was quiet: tokens
  * registered, `notifications` never written, no push ever sent.
  *

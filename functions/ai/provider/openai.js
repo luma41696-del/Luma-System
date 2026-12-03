@@ -17,7 +17,7 @@ const MAX_TOOL_ROUNDS = 5;
 /**
  * Give up before the platform does.
  *
- * On Netlify the handler is killed at 26s (netlify.toml [functions.api]); a
+ * On Vercel the handler is killed at 26s (vercel.json maxDuration); a
  * 45s ceiling here could therefore never fire, so a slow answer was killed
  * mid-flight and surfaced as an opaque platform error instead of the timeout
  * message this code takes care to produce. 20s leaves room for the auth
