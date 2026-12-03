@@ -11,6 +11,7 @@
 import { session } from './auth.js';
 import { canAny } from './permissions.js';
 import { render, refreshIcons, esc } from './utils/dom.js';
+import { t } from './utils/i18n.js';
 
 /**
  * `title`/`crumbs` stay Arabic — a page's own content isn't translated yet,
@@ -29,6 +30,8 @@ const ROUTES = [
   { path: '/employees/:id', title: 'ملف الموظف',         titleKey: 'route.employeeProfile', module: () => import('./employee-profile.js'), crumbs: [['الموظفون', '#/employees']], crumbKeys: [['nav.employees', '#/employees']] },
   { path: '/clients',       title: 'العملاء',            titleKey: 'route.clients',         module: () => import('./clients.js'),          perm: ['clients.view'], crumbs: [] },
   { path: '/clients/:id',   title: 'ملف العميل',         titleKey: 'route.clientProfile',   module: () => import('./client-profile.js'),   perm: ['clients.view'], crumbs: [['العملاء', '#/clients']], crumbKeys: [['nav.clients', '#/clients']] },
+  { path: '/sales',         title: 'المبيعات',           titleKey: 'route.sales',           module: () => import('./sales.js'),            perm: ['sales.view', 'sales.manage'], crumbs: [] },
+  { path: '/sales/:id',     title: 'العميل المحتمل',     titleKey: 'route.leadDetail',      module: () => import('./sales.js'),            perm: ['sales.view', 'sales.manage'], crumbs: [['المبيعات', '#/sales']], crumbKeys: [['nav.sales', '#/sales']] },
   { path: '/finance',       title: 'المالية',            titleKey: 'route.finance',         module: () => import('./finance.js'),          perm: ['finance.view'], crumbs: [] },
   { path: '/finance/:id',   title: 'تفاصيل الفاتورة',    titleKey: 'route.invoiceDetail',   module: () => import('./finance.js'),          perm: ['finance.view'], crumbs: [['المالية', '#/finance']], crumbKeys: [['nav.finance', '#/finance']] },
   { path: '/documents',     title: 'المستندات والطلبات', titleKey: 'route.documents',       module: () => import('./documents.js'),        crumbs: [] },

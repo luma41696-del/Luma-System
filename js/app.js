@@ -6,7 +6,7 @@
  */
 
 import { session, onSession, requireAuth, signOutUser } from './auth.js';
-import { visibleNavItems, rolesLabel, ROLE_LABELS, can, isManager } from './permissions.js';
+import { visibleNavItems, rolesLabel, ROLE_LABELS, can, canAny, isManager } from './permissions.js';
 import { startRouter, onRouteChange, navigate, ROUTES } from './router.js';
 import { initReader } from './ai-reader.js';
 import {
@@ -477,6 +477,8 @@ function openQuickAddMenu(anchor) {
     <button class="dropdown__item" data-act="task"><i data-lucide="check-square"></i> ${esc(t('quickAdd.task'))}</button>
     ${can(claims, 'clients.create')
       ? `<button class="dropdown__item" data-act="client"><i data-lucide="briefcase"></i> ${esc(t('quickAdd.client'))}</button>` : ''}
+    ${canAny(claims, ['sales.view', 'sales.manage'])
+      ? `<button class="dropdown__item" data-act="lead"><i data-lucide="handshake"></i> ${esc(t('quickAdd.lead'))}</button>` : ''}
     ${can(claims, 'employees.create')
       ? `<button class="dropdown__item" data-act="employee"><i data-lucide="user-plus"></i> ${esc(t('quickAdd.employee'))}</button>` : ''}
     <button class="dropdown__item" data-act="request"><i data-lucide="file-plus"></i> ${esc(t('quickAdd.request'))}</button>
@@ -488,6 +490,7 @@ function openQuickAddMenu(anchor) {
       try {
         if (action === 'task') return openQuickTask({ personal: !can(claims, 'tasks.create') });
         if (action === 'client') return (await import('./clients.js')).openClientModal();
+        if (action === 'lead') return (await import('./sales.js')).openLeadModal();
         if (action === 'employee') return (await import('./employees.js')).openEmployeeModal();
         if (action === 'request') return (await import('./documents.js')).openRequestModal();
         if (action === 'event') return (await import('./calendar.js')).openEventModal();

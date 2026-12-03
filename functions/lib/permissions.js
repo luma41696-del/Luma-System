@@ -23,6 +23,8 @@ const PERMISSION_CODES = {
   'clients.edit': 'ce',
   'clients.delete': 'cx',
   'clients.viewCredentials': 'cvc',
+  'sales.view': 'slv',
+  'sales.manage': 'slm',
   'tasks.create': 'tc',
   'tasks.assign': 'ta',
   'tasks.editAll': 'te',

@@ -53,6 +53,11 @@ export const PERMISSIONS = {
   'clients.delete':         { code: 'cx',  ar: 'حذف العملاء نهائياً',               group: 'clients' },
   'clients.viewCredentials':{ code: 'cvc', ar: 'الوصول إلى خزنة بيانات الدخول',     group: 'clients' },
 
+  // A salesperson works their own leads; a sales manager sees and steers all of
+  // them. Turning a won lead into a client additionally needs `clients.create`.
+  'sales.view':             { code: 'slv', ar: 'المبيعات: متابعة عملائه المحتملين',   group: 'sales' },
+  'sales.manage':           { code: 'slm', ar: 'المبيعات: إدارة كل العملاء المحتملين', group: 'sales' },
+
   'tasks.create':           { code: 'tc',  ar: 'إنشاء المهام',                      group: 'tasks' },
   'tasks.assign':           { code: 'ta',  ar: 'إسناد المهام للموظفين',             group: 'tasks' },
   'tasks.editAll':          { code: 'te',  ar: 'تعديل جميع المهام',                 group: 'tasks' },
@@ -83,6 +88,7 @@ export const PERMISSION_GROUPS = {
   dashboard: 'لوحة التحكم',
   employees: 'الموظفون',
   clients:   'العملاء',
+  sales:     'المبيعات',
   tasks:     'المهام',
   requests:  'الطلبات',
   chat:      'الدردشة',
@@ -116,6 +122,7 @@ export const PERMISSION_PRESETS = {
       'dashboard.viewCompany', 'dashboard.viewTeam',
       'employees.view', 'employees.create', 'employees.edit',
       'clients.view', 'clients.create', 'clients.edit', 'clients.viewCredentials',
+      'sales.view', 'sales.manage',
       'tasks.create', 'tasks.assign', 'tasks.editAll', 'tasks.delete', 'tasks.ai', 'knowledge.view', 'knowledge.manage',
       'announcements.manage',
       'requests.approve', 'chat.manage', 'reports.view', 'reports.export'
@@ -144,6 +151,13 @@ export const PERMISSION_PRESETS = {
       'tasks.create', 'tasks.assign', 'tasks.editAll', 'tasks.ai', 'knowledge.view', 'knowledge.manage', 'reports.view',
       'announcements.manage'
     ]
+  },
+  sales: {
+    ar: 'مبيعات',
+    role: 'employee',
+    // Their own leads, start to finish — including turning a won deal into a
+    // client, which is why `clients.create` rides along.
+    perms: ['sales.view', 'clients.view', 'clients.create', 'tasks.ai', 'knowledge.view']
   },
   employee: {
     ar: 'موظف',
@@ -232,6 +246,8 @@ export const NAV_ITEMS = [
     perm: ['employees.view'] },
   { id: 'clients',     route: '#/clients',    labelKey: 'nav.clients',     icon: 'briefcase',
     perm: ['clients.view'] },
+  { id: 'sales',       route: '#/sales',      labelKey: 'nav.sales',       icon: 'handshake',
+    perm: ['sales.view', 'sales.manage'] },
   { id: 'finance',     route: '#/finance',    labelKey: 'nav.finance',     icon: 'receipt',
     perm: ['finance.view'] },
   { id: 'documents',   route: '#/documents',  labelKey: 'nav.documents',   icon: 'file-text' },

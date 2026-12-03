@@ -3612,3 +3612,182 @@ html[dir="ltr"] .ai-panel.is-open,
   color: var(--text-secondary);
 }
 .workload__person.is-active .workload__name { color: var(--text-primary); font-weight: 700; }
+
+/* ================================================================== SALES */
+
+/* Five stages should fit across a laptop without scrolling; on a phone the
+   responsive sheet's `.kanban` rule (same weight, later) takes over again. */
+.sales-board { grid-auto-columns: minmax(236px, 1fr); }
+
+.stage-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex: none; }
+
+/* The stage's name as it was drawn on paper, under the Arabic one. */
+.kanban__en {
+  display: block;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-muted);
+  line-height: 1.2;
+}
+.kanban__sum {
+  margin-top: calc(var(--sp-2) * -1);
+  padding-inline: var(--sp-2);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  color: var(--text-muted);
+}
+.kanban__empty {
+  padding: var(--sp-4) var(--sp-2);
+  border: 1px dashed var(--border-soft);
+  border-radius: var(--radius-md);
+  text-align: center;
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+.kanban__add {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 38px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.kanban__add:hover { border-color: var(--yellow); color: var(--yellow); }
+
+/* Lead cards reuse the task card; the stripe is the stage's colour. */
+.lead-card[data-stage="new"]::before         { background: var(--gray); }
+.lead-card[data-stage="pending"]::before     { background: var(--warning); }
+.lead-card[data-stage="development"]::before { background: var(--info); }
+.lead-card[data-stage="proposal"]::before    { background: var(--purple); }
+.lead-card[data-stage="closing"]::before     { background: var(--yellow); }
+.lead-card.is-overdue::before                { background: var(--danger); }
+.lead-card.is-dragging { opacity: 0.45; }
+
+.lead-card__value {
+  flex: none;
+  font-size: var(--fs-sm);
+  font-weight: 800;
+  color: var(--yellow);
+  white-space: nowrap;
+}
+.lead-card__actions { display: inline-flex; gap: 4px; flex: none; }
+.lead-card__btn {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-soft);
+  background: var(--bg-inset);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: all var(--t-fast) var(--ease);
+}
+.lead-card__btn svg, .lead-card__btn [data-lucide] { width: 16px; height: 16px; }
+.lead-card__btn:hover { border-color: var(--yellow); color: var(--yellow); }
+.lead-card__btn--won:hover { border-color: var(--success); color: var(--success); background: var(--success-soft); }
+.lead-card__btn--lost:hover { border-color: var(--danger); color: var(--danger); background: var(--danger-soft); }
+
+/* No next step booked is a warning, not an alarm — the alarm is a missed one. */
+.task-chip--warn { background: var(--warning-soft); color: var(--warning); }
+
+/* The pipeline on one lead's page: five stages and the outcome. */
+.stage-steps {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: var(--sp-2);
+  margin: var(--sp-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.stage-step > button,
+.stage-step__box {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: var(--sp-3) var(--sp-2);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-soft);
+  background: var(--bg-inset);
+  color: var(--text-muted);
+  font: inherit;
+  text-align: center;
+  transition: all var(--t-fast) var(--ease);
+}
+.stage-step > button { cursor: pointer; }
+.stage-step > button:disabled { cursor: default; }
+.stage-step > button:not(:disabled):hover { border-color: var(--yellow); color: var(--text-primary); }
+.stage-step__num {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid var(--border-soft);
+  background: var(--bg-surface);
+  font-size: var(--fs-xs);
+  font-weight: 800;
+}
+.stage-step__label { font-size: var(--fs-sm); font-weight: 600; line-height: 1.3; }
+.stage-step__en { font-size: var(--fs-xs); opacity: 0.75; }
+.stage-step.is-done > button { color: var(--text-secondary); }
+.stage-step.is-done .stage-step__num { background: var(--success-soft); color: var(--success); border-color: transparent; }
+.stage-step.is-current > button {
+  background: var(--yellow-soft);
+  border-color: var(--yellow);
+  color: var(--text-primary);
+}
+.stage-step.is-current .stage-step__num { background: var(--yellow); color: var(--text-on-brand); border-color: transparent; }
+.stage-step.is-current.is-lost > button { background: var(--danger-soft); border-color: var(--danger); }
+.stage-step.is-current.is-lost .stage-step__num { background: var(--danger); color: #fff; }
+.stage-step__box svg, .stage-step__box [data-lucide] { width: 22px; height: 22px; }
+.stage-step--end .stage-step__box { border-style: dashed; }
+.stage-step--won .stage-step__box { background: var(--success-soft); border-color: var(--success); color: var(--success); }
+.stage-step--lost .stage-step__box { background: var(--danger-soft); border-color: var(--danger); color: var(--danger); }
+
+.lead-id { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
+.lead-id code {
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-inset);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+  user-select: all;
+}
+.lead-id .icon-btn { width: 28px; height: 28px; }
+.lead-id .icon-btn svg { width: 15px; height: 15px; }
+
+.lead-touch__foot { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--sp-3); flex-wrap: wrap; }
+.lead-touch__foot .input { min-width: 180px; }
+.lead-notes { white-space: pre-wrap; line-height: 1.8; font-size: var(--fs-sm); color: var(--text-secondary); }
+.lead-quote {
+  margin-top: 6px;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-md);
+  background: var(--bg-inset);
+  white-space: pre-wrap;
+  font-size: var(--fs-sm);
+  color: var(--text-primary);
+}
+
+.timeline__dot--success { border-color: var(--success); }
+.timeline__dot--danger  { border-color: var(--danger); }
+.timeline__dot--info    { border-color: var(--info); }
+.timeline__dot--muted   { border-color: var(--border-strong); }
+
+@media (max-width: 820px) {
+  .stage-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}

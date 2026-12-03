@@ -9,7 +9,7 @@ import { httpsCallable } from 'https://www.gstatic.com/firebasejs/12.17.0/fireba
 import {
   collection, doc, getDoc, getDocs, query, where, limit as qLimit,
   orderBy, serverTimestamp, addDoc, updateDoc, setDoc, deleteDoc,
-  onSnapshot, startAfter, documentId, arrayUnion, deleteField
+  onSnapshot, startAfter, documentId, arrayUnion, deleteField, writeBatch as fsWriteBatch
 } from 'https://www.gstatic.com/firebasejs/12.17.0/firebase-firestore.js';
 
 const cache = new Map();
@@ -107,6 +107,20 @@ export function col(...segments) {
 
 export function ref(...segments) {
   return doc(db, ...segments);
+}
+
+/**
+ * Several writes that land together or not at all. Used where one change and
+ * the record of it must agree — a lead's new stage and the history entry that
+ * says who moved it, a client and the lead it was converted from.
+ */
+export function batch() {
+  return fsWriteBatch(db);
+}
+
+/** A fresh document reference with an id but nothing written yet. */
+export function newRef(...segments) {
+  return doc(collection(db, ...segments));
 }
 
 export async function getOne(...segments) {
