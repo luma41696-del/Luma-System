@@ -44,9 +44,24 @@ export const REQUEST_STATUS = {
 };
 
 export async function render(container, ctx) {
+  const canRequests = can(session.claims, 'documents.view');
+  const canPapers = can(session.claims, 'papers.view');
+  // The papers open when asked for, or when they are all this person may see.
+  const onPapers = (ctx.query.tab === 'papers' && canPapers) || (!canRequests && !ctx.params.id);
+  if (onPapers) {
+    if (!canPapers) return mount(container, deniedState());
+    return (await import('./papers.js')).renderPapers(container, ctx);
+  }
+  if (!canRequests) return mount(container, deniedState());
   if (ctx.params.id) return renderDetail(container, ctx.params.id);
-  if (ctx.query.tab === 'papers') return (await import('./papers.js')).renderPapers(container, ctx);
   return renderList(container, ctx);
+}
+
+function deniedState() {
+  return emptyState({
+    icon: 'lock', title: 'لا تملك صلاحية عرض هذه الصفحة',
+    text: 'اطلب من مدير النظام تفعيل الصلاحية من مصفوفة الصلاحيات.'
+  });
 }
 
 /* ========================================================================== */
@@ -82,7 +97,7 @@ async function renderList(container, ctx) {
 
       <div class="tabs mb-4">
         <a class="tab is-active" href="#/documents">الطلبات</a>
-        <a class="tab" href="#/documents?tab=papers">الأوراق الرسمية</a>
+        ${can(session.claims, 'papers.view') ? '<a class="tab" href="#/documents?tab=papers">الأوراق الرسمية</a>' : ''}
       </div>
 
       <div class="grid grid-4 mb-4" id="req-stats"></div>

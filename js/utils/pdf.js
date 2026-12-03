@@ -222,8 +222,9 @@ function sheetFooter({ payment = false, reference = '', note = '' } = {}) {
   </footer>`;
 }
 
-function sheet(header, body, footer) {
-  return `<div class="doc-sheet">${header}<main class="doc-body">${body}</main>${footer}</div>`;
+function sheet(header, body, footer, { variant = '' } = {}) {
+  const cls = variant ? ` doc-sheet--${variant}` : '';
+  return `<div class="doc-sheet${cls}">${header}<main class="doc-body">${body}</main>${footer}</div>`;
 }
 
 function signatures(parties) {
@@ -232,7 +233,7 @@ function signatures(parties) {
       <div class="doc-sign__role">${esc(p.role)}</div>
       <div class="doc-sign__name">${esc(p.name || '')}</div>
       <div class="doc-sign__line"></div>
-      <div class="doc-sign__label">${esc(p.label || 'التوقيع')}</div>
+      ${p.label === '' ? '' : `<div class="doc-sign__label">${esc(p.label ?? 'التوقيع')}</div>`}
     </div>`).join('')}</div>`;
 }
 
@@ -336,13 +337,13 @@ export function buildReportSheet({ title, subtitle, periodLabel, employee = {}, 
 const TONE_CLASS = { success: 'approved', danger: 'rejected', warning: 'pending', neutral: 'neutral' };
 const toneClass = (tone) => TONE_CLASS[tone] || 'neutral';
 
-function itemsTable(items, { quantityLabel = 'الكمية' } = {}) {
+function itemsTable(items, { quantityLabel = 'الكمية', unitPriceLabel = 'سعر الوحدة' } = {}) {
   return `
     <table class="doc-table">
       <colgroup><col><col style="width:70px"><col style="width:120px"><col style="width:120px"></colgroup>
       <thead><tr>
         <th>الوصف</th><th class="num">${esc(quantityLabel)}</th>
-        <th class="num">سعر الوحدة</th><th class="num">المبلغ</th>
+        <th class="num">${esc(unitPriceLabel)}</th><th class="num">المبلغ</th>
       </tr></thead>
       <tbody>${(items || []).map((it) => `
         <tr>
@@ -536,24 +537,41 @@ export function buildAdBudgetSheet(budget, { platformLabel } = {}) {
  * quotations already read: a subject, a short introduction, the scope of
  * services as a list, the financial offer, the terms, and three signatures.
  */
+/** Days from issue to the last day a quotation is open; 0 when unknown. */
+function validityDays(issue, until) {
+  if (!issue || !until) return 0;
+  const days = Math.round((new Date(until) - new Date(issue)) / 86_400_000);
+  return days > 0 ? days : 0;
+}
+
+/**
+ * A quotation is one sheet: no number to quote back, no billing line beside
+ * the totals, and the three signatures that close it. Its layout is scoped
+ * under .doc-sheet--quote in print.css so the other papers keep theirs.
+ */
 export function buildQuoteSheet(quote, { client = null } = {}) {
   const subtotal = quote.subtotal ?? (quote.items || [])
     .reduce((sum, it) => sum + Math.round(it.quantity * it.unitPrice), 0);
   const grand = quote.total ?? subtotal - (quote.discount || 0);
 
+  const days = validityDays(quote.issueDate, quote.validUntil);
+  const salesManager = (company.signatories || []).find((s) => /المبيعات/.test(s?.role || ''));
+
+  // Luma signs first, then the sales manager, then the client. The client's
+  // line carries the company's name, which is who it signs for.
   const signers = [
-    { role: quote.clientName, name: client?.contactPerson || '', label: 'توقيع العميل' },
-    ...(company.signatories || []).filter((s) => s?.role || s?.name)
-      .map((s) => ({ role: s.role, name: s.name }))
+    { role: 'توقيع شركة لوما', name: '', label: '' },
+    { role: 'مدير المبيعات', name: salesManager?.name || '', label: '' },
+    { role: 'توقيع العميل', name: quote.clientName || '', label: '' }
   ];
 
   return sheet(
     sheetHeader({
       title: 'عرض سعر',
-      number: quote.quoteNo,
-      numberLabel: 'رقم العرض',
       date: quote.issueDate,
-      meta: [['صالح حتى', quote.validUntil ? formatDate(quote.validUntil) : '']],
+      meta: [['صالح لمدة', days
+        ? `${days} أيام`
+        : (quote.validUntil ? formatDate(quote.validUntil) : '')]],
       party: {
         label: 'مقدّم إلى',
         name: quote.clientName,
@@ -566,16 +584,13 @@ export function buildQuoteSheet(quote, { client = null } = {}) {
         ${quote.subject && quote.intro ? '<br>' : ''}${esc(quote.intro || '')}</p>` : ''}
 
       ${quote.services?.length
-        ? section(`نطاق الخدمات المقدّمة من ${company.agencyName}`,
-            list(quote.services, { columns: quote.services.length > 4 && quote.services.every((s) => s.length <= 48) }))
+        ? section(`نطاق الخدمات المقدّمة من ${company.agencyName}`, list(quote.services, { columns: true }))
         : ''}
 
       ${section('العرض المالي', `
-        ${itemsTable(quote.items)}
+        ${itemsTable(quote.items, { quantityLabel: 'العدد', unitPriceLabel: 'سعر الاشتراك' })}
         <div class="doc-summary">
-          <div class="doc-summary__note">${quote.billingNote ? `
-            <span class="doc-label">ملخص العرض</span>
-            <div class="doc-summary__text">${esc(quote.billingNote)}</div>` : ''}</div>
+          <div class="doc-summary__note"></div>
           <div class="doc-totals">
             ${quote.discount ? total('المجموع', formatMinor(subtotal)) : ''}
             ${quote.discount ? total('الخصم', formatMinor(quote.discount)) : ''}
@@ -590,7 +605,8 @@ export function buildQuoteSheet(quote, { client = null } = {}) {
         ${signatures(signers)}
       </div>
     `,
-    sheetFooter({ payment: true, reference: quote.quoteNo })
+    sheetFooter({ payment: true }),
+    { variant: 'quote' }
   );
 }
 
@@ -998,9 +1014,20 @@ export function printSheet(html) {
   document.body.classList.add('is-printing');
   toastInfo('اختر "حفظ كملف PDF" من نافذة الطباعة.');
 
+  // Chrome prints its date, the page address and the page count in the page's
+  // margin. A quotation sets its own spacing inside the sheet, so it asks for
+  // a page with no margin, and the browser has nowhere to put them.
+  let pageStyle = null;
+  if (host.querySelector('.doc-sheet--quote')) {
+    pageStyle = document.createElement('style');
+    pageStyle.textContent = '@page { size: A4; margin: 0; }';
+    document.head.append(pageStyle);
+  }
+
   const cleanup = () => {
     document.body.classList.remove('is-printing');
     host.remove();
+    pageStyle?.remove();
     window.removeEventListener('afterprint', cleanup);
   };
   window.addEventListener('afterprint', cleanup);

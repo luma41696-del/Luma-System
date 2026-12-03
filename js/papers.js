@@ -4,9 +4,10 @@
  * client reports.
  *
  * Every saved paper can be printed or exported as a PDF. Quotations and
- * contracts can be edited. Invoices cannot: they are the accounts, and the
- * database refuses writes to them from the browser — a wrong invoice is
- * cancelled on the finance page and reissued.
+ * contracts can be edited, and removed where the record allows it (see the
+ * delete callables in functions/finance). Invoices cannot be edited or removed:
+ * they are the accounts, and the database refuses writes to them from the
+ * browser. A wrong invoice is cancelled on the finance page and reissued.
  */
 
 import { session } from './auth.js';
@@ -14,10 +15,10 @@ import { can } from './permissions.js';
 import {
   $, esc, attr, refreshIcons, render as mount, emptyState, setBusy, on
 } from './utils/dom.js';
-import { toastError, reportError } from './utils/toast.js';
-import { openModal } from './utils/modal.js';
+import { toastSuccess, toastError, reportError } from './utils/toast.js';
+import { openModal, confirmDialog } from './utils/modal.js';
 import {
-  col, query, orderBy, limit, onSnapshot, getOne, getMany, getDirectory
+  col, query, orderBy, limit, onSnapshot, getOne, getMany, getDirectory, callFn
 } from './utils/api.js';
 import { formatMinor, toDateInput } from './utils/format.js';
 import { clientTasksQuery } from './utils/task-model.js';
@@ -40,6 +41,8 @@ export async function renderPapers(container, ctx) {
   const canManage = can(session.claims, 'finance.manage');
   const canEmployment = can(session.claims, 'employees.edit');
   const canReport = can(session.claims, 'clients.view');
+  const canDelete = can(session.claims, 'papers.delete');
+  const canRequests = can(session.claims, 'documents.view');
 
   // What this person may make. The saved list below is shown to whoever may
   // read the finance records; each maker needs its own permission.
@@ -75,7 +78,7 @@ export async function renderPapers(container, ctx) {
       </div>
 
       <div class="tabs mb-4">
-        <a class="tab" href="#/documents">الطلبات</a>
+        ${canRequests ? '<a class="tab" href="#/documents">الطلبات</a>' : ''}
         <a class="tab is-active" href="#/documents?tab=papers">الأوراق الرسمية</a>
       </div>
 
@@ -170,13 +173,15 @@ export async function renderPapers(container, ctx) {
         kind: 'quote', id: q.id, raw: q, clientId: q.clientId,
         number: q.quoteNo, party: q.clientName, date: q.issueDate, amount: q.total,
         status: QUOTE_STATUS[q.status] || QUOTE_STATUS.draft,
-        editable: canManage
+        editable: canManage,
+        deletable: canDelete && ['draft', 'rejected'].includes(q.status)
       })),
       ...data.invoice.map((inv) => ({
         kind: 'invoice', id: inv.id, raw: inv, clientId: inv.clientId,
         number: inv.invoiceNo, party: inv.clientName, date: inv.issueDate, amount: inv.total,
         status: INVOICE_STATUS[inv.status] || { ar: inv.status || '—', badge: '' },
-        editable: false
+        editable: false,
+        deletable: false
       })),
       ...data.contract.map((c) => ({
         kind: 'contract', id: c.id, raw: c, clientId: c.clientId,
@@ -184,7 +189,8 @@ export async function renderPapers(container, ctx) {
         status: c.endDate && c.endDate < today
           ? { ar: 'منتهٍ', badge: 'danger' }
           : { ar: 'ساري', badge: 'success' },
-        editable: canManage
+        editable: canManage,
+        deletable: canDelete
       }))
     ];
     return rows.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
@@ -234,6 +240,10 @@ export async function renderPapers(container, ctx) {
                     <button class="btn btn--ghost btn--icon btn--sm" data-pp="edit"
                             data-kind="${attr(r.kind)}" data-id="${attr(r.id)}" title="تعديل">
                       <i data-lucide="pencil"></i></button>` : ''}
+                  ${r.deletable ? `
+                    <button class="btn btn--ghost btn--icon btn--sm" data-pp="delete"
+                            data-kind="${attr(r.kind)}" data-id="${attr(r.id)}" title="حذف">
+                      <i data-lucide="trash-2"></i></button>` : ''}
                   ${r.kind === 'invoice' ? `
                     <a class="btn btn--ghost btn--icon btn--sm" href="#/finance/${attr(r.id)}" title="فتح الفاتورة">
                       <i data-lucide="external-link"></i></a>` : ''}
@@ -271,6 +281,28 @@ export async function renderPapers(container, ctx) {
     if (node.dataset.pp === 'edit') {
       if (paper.kind === 'quote') openQuoteModal(clients, paper.raw);
       else openContractModal(clients, paper.raw);
+      return;
+    }
+
+    if (node.dataset.pp === 'delete') {
+      const label = KIND[paper.kind].ar;
+      const ok = await confirmDialog({
+        title: `حذف ${label} نهائياً؟`,
+        message: `سيُحذف ${label} ${paper.number || ''} ولا يمكن استرجاعه.`,
+        confirmText: 'حذف نهائي',
+        danger: true
+      });
+      if (!ok) return;
+      setBusy(node, true);
+      try {
+        if (paper.kind === 'quote') await callFn('deleteQuote', { quoteId: paper.id });
+        else await callFn('deleteContract', { contractId: paper.id });
+        toastSuccess(`تم حذف ${label}.`);
+      } catch (err) {
+        reportError(err, 'paper-delete');
+      } finally {
+        setBusy(node, false);
+      }
       return;
     }
 

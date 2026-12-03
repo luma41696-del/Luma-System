@@ -474,3 +474,65 @@ exports.setQuoteStatus = onCall(opts, async (request) => {
   await writeAudit({ action: 'quote.status', caller, targetId: quoteId, meta: { status } });
   return { id: quoteId, status };
 });
+
+/* ========================================================================== */
+/* Saved papers: deleting a quotation or a contract                           */
+/* ========================================================================== */
+
+/**
+ * A quotation can be removed while it is a draft or after it was rejected. One
+ * that was sent or accepted is part of the client's record and stays.
+ *
+ * A contract can be removed only while no invoice refers to it, so no invoice
+ * is left pointing at a contract that no longer exists. Invoices are not
+ * removable at all: cancelInvoice keeps them on the books.
+ */
+exports.deleteQuote = onCall(opts, async (request) => {
+  const caller = requireAuth(request);
+  requirePermission(caller, 'papers.delete');
+
+  const quoteId = str(request.data?.quoteId, { max: 128, required: true, field: 'عرض السعر' });
+  const quoteRef = db.collection('quotes').doc(quoteId);
+
+  let quoteNo = '';
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(quoteRef);
+    if (!snap.exists) throw new HttpsError('not-found', 'عرض السعر غير موجود.');
+    const quote = snap.data();
+    if (!['draft', 'rejected'].includes(quote.status)) {
+      throw new HttpsError(
+        'failed-precondition',
+        'لا يُحذف عرض سعر أُرسل للعميل أو قُبل. يمكن حذف المسودات والعروض المرفوضة فقط.'
+      );
+    }
+    quoteNo = quote.quoteNo || '';
+    tx.delete(quoteRef);
+  });
+
+  await writeAudit({ action: 'quote.delete', caller, targetId: quoteId, meta: { quoteNo } });
+  return { ok: true };
+});
+
+exports.deleteContract = onCall(opts, async (request) => {
+  const caller = requireAuth(request);
+  requirePermission(caller, 'papers.delete');
+
+  const contractId = str(request.data?.contractId, { max: 128, required: true, field: 'العقد' });
+  const contractRef = db.collection('contracts').doc(contractId);
+
+  const snap = await contractRef.get();
+  if (!snap.exists) throw new HttpsError('not-found', 'العقد غير موجود.');
+
+  const linked = await db.collection('invoices').where('contractId', '==', contractId).limit(1).get();
+  if (!linked.empty) {
+    throw new HttpsError(
+      'failed-precondition',
+      'العقد مرتبط بفواتير، ولا يُحذف حتى تبقى سجلات الفواتير متطابقة.'
+    );
+  }
+
+  const contractNo = snap.data().contractNo || '';
+  await db.recursiveDelete(contractRef);
+  await writeAudit({ action: 'contract.delete', caller, targetId: contractId, meta: { contractNo } });
+  return { ok: true };
+});

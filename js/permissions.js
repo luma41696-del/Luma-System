@@ -80,6 +80,10 @@ export const PERMISSIONS = {
   'finance.treasury':       { code: 'ft',  ar: 'إدارة الصندوق والبنوك',              group: 'finance' },
   'finance.payroll':        { code: 'fp',  ar: 'إعداد وصرف كشوف الرواتب',            group: 'finance' },
 
+  'documents.view':         { code: 'dv',  ar: 'عرض المستندات والطلبات',            group: 'documents' },
+  'papers.view':            { code: 'pv',  ar: 'عرض الأوراق الرسمية وإنشاؤها',       group: 'documents' },
+  'papers.delete':          { code: 'pd',  ar: 'حذف الأوراق الرسمية',                group: 'documents' },
+
   'announcements.manage':   { code: 'am',  ar: 'نشر الإعلانات للموظفين',              group: 'announcements' },
   'settings.manage':        { code: 'sm',  ar: 'إدارة إعدادات النظام',              group: 'settings' }
 };
@@ -94,6 +98,7 @@ export const PERMISSION_GROUPS = {
   chat:      'الدردشة',
   reports:   'التقارير',
   finance:   'المالية',
+  documents: 'المستندات',
   announcements: 'الإعلانات',
   settings:  'الإعدادات'
 };
@@ -125,7 +130,8 @@ export const PERMISSION_PRESETS = {
       'sales.view', 'sales.manage',
       'tasks.create', 'tasks.assign', 'tasks.editAll', 'tasks.delete', 'tasks.ai', 'knowledge.view', 'knowledge.manage',
       'announcements.manage',
-      'requests.approve', 'chat.manage', 'reports.view', 'reports.export'
+      'requests.approve', 'chat.manage', 'reports.view', 'reports.export',
+      'documents.view', 'papers.view'
     ]
   },
   accountant: {
@@ -140,7 +146,8 @@ export const PERMISSION_PRESETS = {
       'clients.view', 'clients.edit',
       'employees.view',
       'reports.view', 'reports.export',
-      'requests.approve'
+      'requests.approve',
+      'documents.view', 'papers.view', 'papers.delete'
     ]
   },
   team_lead: {
@@ -149,7 +156,7 @@ export const PERMISSION_PRESETS = {
     perms: [
       'dashboard.viewTeam', 'employees.view', 'clients.view',
       'tasks.create', 'tasks.assign', 'tasks.editAll', 'tasks.ai', 'knowledge.view', 'knowledge.manage', 'reports.view',
-      'announcements.manage'
+      'announcements.manage', 'documents.view'
     ]
   },
   sales: {
@@ -157,7 +164,7 @@ export const PERMISSION_PRESETS = {
     role: 'employee',
     // Their own leads, start to finish — including turning a won deal into a
     // client, which is why `clients.create` rides along.
-    perms: ['sales.view', 'clients.view', 'clients.create', 'tasks.ai', 'knowledge.view']
+    perms: ['sales.view', 'clients.view', 'clients.create', 'tasks.ai', 'knowledge.view', 'documents.view']
   },
   employee: {
     ar: 'موظف',
@@ -165,7 +172,7 @@ export const PERMISSION_PRESETS = {
     // The task assistant is granted by default — it helps an employee do the
     // work in front of them — but stays a permission so it can be revoked
     // per person if the spend needs reining in.
-    perms: ['clients.view', 'tasks.ai', 'knowledge.view']
+    perms: ['clients.view', 'tasks.ai', 'knowledge.view', 'documents.view']
   }
 };
 
@@ -250,7 +257,8 @@ export const NAV_ITEMS = [
     perm: ['sales.view', 'sales.manage'] },
   { id: 'finance',     route: '#/finance',    labelKey: 'nav.finance',     icon: 'receipt',
     perm: ['finance.view'] },
-  { id: 'documents',   route: '#/documents',  labelKey: 'nav.documents',   icon: 'file-text' },
+  { id: 'documents',   route: '#/documents',  labelKey: 'nav.documents',   icon: 'file-text',
+    perm: ['documents.view', 'papers.view'] },
   { id: 'chat',        route: '#/chat',       labelKey: 'nav.chat',        icon: 'message-circle' },
   { id: 'knowledge',   route: '#/knowledge',  labelKey: 'nav.knowledge',   icon: 'book-open',
     perm: ['knowledge.view'] },

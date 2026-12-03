@@ -451,3 +451,30 @@
 
   @page { size: A4; margin: 10mm; }
 }
+
+/* --------------------------------------------------------- quotation */
+
+/* A quotation is the one paper meant to be a single page, so its spacing is
+   tighter than the other sheets'. Everything here is scoped to it. */
+.doc-sheet--quote .doc-band { padding: 20px 56px 14px; }
+.doc-sheet--quote .doc-band__bottom { margin-top: 16px; }
+.doc-sheet--quote .doc-heading__title { font-size: 30px; margin-bottom: 8px; }
+.doc-sheet--quote .doc-body { padding: 18px 56px 6px; }
+.doc-sheet--quote .doc-section { margin-bottom: 14px; }
+.doc-sheet--quote .doc-section__title { padding-bottom: 6px; margin-bottom: 9px; }
+.doc-sheet--quote .doc-list li { line-height: 1.65; }
+.doc-sheet--quote .doc-lead { line-height: 1.75; margin-bottom: 10px; }
+.doc-sheet--quote .doc-signatures { margin-top: 18px; gap: 28px; }
+.doc-sheet--quote .doc-sign__line { height: 26px; }
+.doc-sheet--quote .doc-sheet__footer { padding: 10px 0 16px; }
+
+@media print {
+  /* The page has no margin of its own when printed, so the sheet supplies it:
+     a little air above the letterhead and below the footer, the same side
+     margins as the rest. */
+  .doc-sheet--quote { padding-top: 12mm; padding-bottom: 8mm; }
+  .doc-sheet--quote .doc-band { padding: 16px 32px 12px; }
+  .doc-sheet--quote .doc-band__bottom { margin-top: 14px; }
+  .doc-sheet--quote .doc-body { padding: 14px 32px 4px; }
+  .doc-sheet--quote .doc-sheet__footer { margin: 0 32px; padding: 8px 0 0; }
+}

@@ -459,7 +459,7 @@ const DEFAULT_QUOTE_TERMS = [
  * Money is in minor units (600.00 د.أ = 60000).
  */
 export const READY_QUOTE = Object.freeze({
-  validDays: 90,
+  validDays: 7,
   services: Object.freeze([
     'إدارة صفحات التواصل الاجتماعي Facebook وInstagram',
     'تصميم 30 منشوراً إعلانياً وتسويقياً',

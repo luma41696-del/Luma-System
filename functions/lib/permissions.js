@@ -43,6 +43,9 @@ const PERMISSION_CODES = {
   'knowledge.manage': 'km',
   'finance.treasury': 'ft',
   'finance.payroll': 'fp',
+  'documents.view': 'dv',
+  'papers.view': 'pv',
+  'papers.delete': 'pd',
   'announcements.manage': 'am',
   'settings.manage': 'sm'
 };
