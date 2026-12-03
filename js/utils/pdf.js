@@ -230,8 +230,10 @@ function sheet(header, body, footer, { variant = '' } = {}) {
 function signatures(parties) {
   return `<div class="doc-signatures">${parties.map((p) => `
     <div class="doc-sign">
-      <div class="doc-sign__role">${esc(p.role)}</div>
-      <div class="doc-sign__name">${esc(p.name || '')}</div>
+      <div class="doc-sign__head">
+        <div class="doc-sign__role">${esc(p.role)}</div>
+        <div class="doc-sign__name">${esc(p.name || '')}</div>
+      </div>
       <div class="doc-sign__line"></div>
       ${p.label === '' ? '' : `<div class="doc-sign__label">${esc(p.label ?? 'التوقيع')}</div>`}
     </div>`).join('')}</div>`;
