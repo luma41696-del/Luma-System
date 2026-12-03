@@ -16,8 +16,70 @@
 import { esc } from './dom.js';
 import { formatDate, formatDateTime, formatDuration, formatMinor } from './format.js';
 import { toastError, toastInfo } from './toast.js';
+import { getOne } from './api.js';
+import { dinarsInWords } from './arabic-words.js';
 
 const A4 = { width: 794, height: 1123 }; // px @96dpi
+
+/* ------------------------------------------------------- company profile */
+
+/**
+ * Who is issuing the paper. Kept in `settings/app.letterhead`, edited from
+ * Settings → النظام, so the names on a contract live in the database the
+ * company controls rather than in this file — which sits in a public
+ * repository.
+ *
+ * The defaults are the company's own name and address as its contracts
+ * already print them. People's names have no default: a contract signed on
+ * behalf of a blank is better than one signed on behalf of whoever happened
+ * to be typed into the source code.
+ */
+export const COMPANY_DEFAULTS = Object.freeze({
+  agencyName: 'Luma Agency',
+  legalName: 'شركة لوما للدعاية والإعلان',
+  address: 'الأردن – عمان – شارع وصفي التل',
+  city: 'عمان',
+  phone: '',
+  email: '',
+  website: '',
+  representativeName: '',
+  representativeTitle: 'مدير عام الشركة',
+  signatories: [],          // [{ role, name }] — who signs a quotation
+  tagline: 'نلتزم قبل أن نبدأ',
+  bankName: '',
+  iban: '',
+  cliq: ''
+});
+
+let company = { ...COMPANY_DEFAULTS };
+let companyRequest = null;
+
+/** The profile as last loaded. Synchronous, so the sheet builders stay so. */
+export function companyProfile() {
+  return company;
+}
+
+/**
+ * Load the letterhead once and keep it. Called at boot and again by Settings
+ * after a save; pages that build sheets await it too, which costs nothing
+ * once it has resolved.
+ */
+export function primeCompanyProfile(force = false) {
+  if (companyRequest && !force) return companyRequest;
+  companyRequest = getOne('settings', 'app')
+    .then((settings) => {
+      // Only what was filled in replaces a default: an empty field in the
+      // form means "use the usual", not "print nothing".
+      const letterhead = settings?.letterhead || {};
+      company = {
+        ...COMPANY_DEFAULTS,
+        ...Object.fromEntries(Object.entries(letterhead).filter(([, v]) => v !== '' && v != null))
+      };
+      return company;
+    })
+    .catch(() => company);
+  return companyRequest;
+}
 
 /* ------------------------------------------------------------ templates */
 
@@ -45,45 +107,136 @@ function row(key, value, ltr = false) {
 }
 
 /**
- * The top of every sheet: the mark in the corner the page starts from, and the
- * document's own name set large opposite it.
- *
- * The logo is an `<img>` rather than the CSS mask the app uses, because
- * html2canvas rasterises this markup and does not implement `mask-image` — the
- * mark would come out as a solid block.
+ * One line of the totals block; `grand` makes it the number people look for.
+ * Figures carry no sign: a discount is a discount by its label, and
+ * html2canvas draws a leading minus at the wrong end of a right-to-left line.
  */
-/** One line of the totals block; `grand` gives it the rule above and the size. */
 function total(label, value, grand = false) {
   return `<div class="doc-totals__row${grand ? ' doc-totals__row--grand' : ''}">
     <span>${esc(label)}</span><span>${esc(value)}</span>
   </div>`;
 }
 
-function sheetHeader(docTitle, subtitle, number) {
-  return `
-    <div class="doc-sheet__header">
-      <div class="doc-sheet__brand">
-        <img src="assets/logo/luma-mark-dark.png" alt="Luma Agency">
-        <div>
-          <div class="doc-sheet__brand-name">LUMA</div>
-          <div class="doc-sheet__brand-word">AGENCY</div>
-          ${subtitle ? `<div class="doc-sheet__brand-sub">${esc(subtitle)}</div>` : ''}
-        </div>
-      </div>
-      <div class="doc-sheet__meta">
-        <div class="doc-sheet__title">${esc(docTitle)}</div>
-        ${number ? `<div class="doc-sheet__no">#${esc(number)}</div>` : ''}
-        <div>${esc(formatDate(new Date()))}</div>
-      </div>
-    </div>`;
+function section(title, body) {
+  return `<section class="doc-section">
+    <div class="doc-section__title">${esc(title)}</div>
+    ${body}
+  </section>`;
 }
 
-function sheetFooter(note = '') {
-  return `<div class="doc-sheet__footer">
-    <span>${esc(note || 'مستند صادر عن نظام إدارة وكالة لوما')}</span>
-    <span>${esc(formatDateTime(new Date()))}</span>
-  </div>`;
+function list(items, { columns = false } = {}) {
+  return `<ul class="doc-list${columns ? ' doc-list--cols' : ''}">${items.filter(Boolean)
+    .map((item) => `<li>${esc(item)}</li>`).join('')}</ul>`;
 }
+
+/**
+ * The letterhead: a grey band with the mark in the corner the page starts
+ * from and the issuer opposite it, then — below — who the paper is for
+ * opposite what the paper is.
+ *
+ * @param {object} o
+ * @param {string} o.title     the document's own name, set large
+ * @param {string} [o.number]  its reference, if it has one
+ * @param {string} [o.numberLabel]
+ * @param {*}      [o.date]    defaults to today
+ * @param {string} [o.dateLabel]
+ * @param {Array<[string,string,boolean?]>} [o.meta] further [label, value, ltr] pairs
+ * @param {{label:string, name:string, lines?:string[]}} [o.party]
+ */
+function sheetHeader({
+  title, number = '', numberLabel = 'الرقم', date = new Date(), dateLabel = 'التاريخ',
+  meta = [], party = null
+}) {
+  const c = company;
+  const contact = [c.phone, c.email, c.website].filter(Boolean);
+  const pairs = [
+    ...(number ? [[numberLabel, number, true]] : []),
+    [dateLabel, formatDate(date)],
+    ...meta.filter(([, v]) => v)
+  ];
+
+  return `
+    <header class="doc-band">
+      <div class="doc-band__top">
+        <div class="doc-brand">
+          <img src="assets/logo/luma-mark-dark.png" alt="">
+          <div>
+            <div class="doc-brand__name">LUMA</div>
+            <div class="doc-brand__word">AGENCY</div>
+          </div>
+        </div>
+        <div class="doc-company">
+          <div class="doc-company__name">${esc(c.legalName || c.agencyName)}</div>
+          ${c.address ? `<div>${esc(c.address)}</div>` : ''}
+          ${contact.length ? `<div class="doc-company__contact ltr">${contact
+            .map((line) => `<span>${esc(line)}</span>`).join('')}</div>` : ''}
+        </div>
+      </div>
+
+      <div class="doc-band__bottom">
+        <div class="doc-party">
+          ${party ? `
+            <span class="doc-label">${esc(party.label)}</span>
+            <div class="doc-party__name">${esc(party.name || '—')}</div>
+            ${(party.lines || []).filter(Boolean).map((line) =>
+              `<div class="doc-party__line"${/[\u0600-\u06FF]/.test(line) ? '' : ' dir="ltr"'}>${esc(line)}</div>`).join('')}` : ''}
+        </div>
+        <div class="doc-heading">
+          <h1 class="doc-heading__title">${esc(title)}</h1>
+          <dl class="doc-heading__meta">
+            ${pairs.map(([k, v, ltr]) => `
+              <dt>${esc(k)}</dt><dd${ltr ? '' : ' style="direction:rtl"'}>${esc(v)}</dd>`).join('')}
+          </dl>
+        </div>
+      </div>
+    </header>`;
+}
+
+/**
+ * The foot of the page. Papers that ask for money say where to send it;
+ * everything else carries the company's line instead.
+ */
+function sheetFooter({ payment = false, reference = '', note = '' } = {}) {
+  const c = company;
+  // Each item is its own box with its own direction. Run together as one
+  // line, the Latin labels and account numbers were reordered by the bidi
+  // algorithm — "IBAN:" ended up beside the CliQ alias in the PDF.
+  const bank = [
+    c.bankName && `<span dir="rtl"><b>البنك:</b> ${esc(c.bankName)}</span>`,
+    c.iban && `<span dir="ltr"><b>IBAN:</b> ${esc(c.iban)}</span>`,
+    c.cliq && `<span dir="ltr"><b>CliQ:</b> ${esc(c.cliq)}</span>`
+  ].filter(Boolean);
+
+  const lead = payment && bank.length
+    ? `<div class="doc-footer__pay">
+         <div>يرجى تحويل المبلغ إلى الحساب أدناه${reference ? ` مع ذكر الرقم ${esc(reference)}` : ''}.</div>
+         <div class="doc-footer__bank">${bank.join('<span class="doc-footer__sep">•</span>')}</div>
+       </div>`
+    : `<div class="doc-footer__tagline">${esc(c.tagline ? `${c.tagline} — ${c.agencyName}` : c.agencyName)}</div>`;
+
+  return `<footer class="doc-sheet__footer">
+    ${lead}
+    <div class="doc-footer__stamp">
+      ${esc(note || 'صادر عن نظام إدارة لوما')}<br>${esc(formatDateTime(new Date()))}
+    </div>
+  </footer>`;
+}
+
+function sheet(header, body, footer) {
+  return `<div class="doc-sheet">${header}<main class="doc-body">${body}</main>${footer}</div>`;
+}
+
+function signatures(parties) {
+  return `<div class="doc-signatures">${parties.map((p) => `
+    <div class="doc-sign">
+      <div class="doc-sign__role">${esc(p.role)}</div>
+      <div class="doc-sign__name">${esc(p.name || '')}</div>
+      <div class="doc-sign__line"></div>
+      <div class="doc-sign__label">${esc(p.label || 'التوقيع')}</div>
+    </div>`).join('')}</div>`;
+}
+
+/* ------------------------------------------------------ administrative */
 
 /**
  * Build the printable HTML for an administrative request.
@@ -104,38 +257,36 @@ export function buildRequestSheet(request, employee = {}, manager = {}) {
   if (request.amount) periodRows.push(row('المبلغ المطلوب', `${request.amount} د.أ`));
   if (request.installments) periodRows.push(row('عدد الأقساط', `${request.installments}`));
 
-  return `
-    <div class="doc-sheet">
-      ${sheetHeader(type.ar, 'نموذج طلب إداري داخلي', request.requestNo || request.id?.slice(0, 8))}
+  return sheet(
+    sheetHeader({
+      title: type.ar,
+      number: request.requestNo || request.id?.slice(0, 8),
+      numberLabel: 'رقم الطلب',
+      date: request.createdAt,
+      dateLabel: 'تاريخ التقديم',
+      party: {
+        label: 'مقدّم الطلب',
+        name: employee.displayName,
+        lines: [employee.rolesLabel, employee.departmentLabel || employee.department]
+      }
+    }),
+    `
+      ${section('بيانات الموظف', `<div class="doc-grid">
+        ${row('الاسم', employee.displayName)}
+        ${row('اسم المستخدم', employee.username, true)}
+        ${row('رقم الهاتف', employee.phone, true)}
+        ${row('البريد الإلكتروني', employee.personalEmail, true)}
+      </div>`)}
 
-      <div class="doc-section">
-        <div class="doc-section__title">بيانات الموظف</div>
-        <div class="doc-grid">
-          ${row('الاسم', employee.displayName)}
-          ${row('اسم المستخدم', employee.username, true)}
-          ${row('المسمى الوظيفي', (employee.rolesLabel || '—'))}
-          ${row('القسم', employee.departmentLabel || employee.department)}
-          ${row('رقم الهاتف', employee.phone, true)}
-          ${row('البريد الإلكتروني', employee.personalEmail, true)}
-        </div>
-      </div>
+      ${section('تفاصيل الطلب', `<div class="doc-grid">
+        ${row('نوع الطلب', type.ar)}
+        ${row('تاريخ التقديم', formatDate(request.createdAt))}
+        ${periodRows.join('')}
+      </div>`)}
 
-      <div class="doc-section">
-        <div class="doc-section__title">تفاصيل الطلب</div>
-        <div class="doc-grid">
-          ${row('نوع الطلب', type.ar)}
-          ${row('تاريخ التقديم', formatDate(request.createdAt))}
-          ${periodRows.join('')}
-        </div>
-      </div>
+      ${section('سبب الطلب', `<div class="doc-box">${esc(request.reason || 'لا يوجد')}</div>`)}
 
-      <div class="doc-section">
-        <div class="doc-section__title">سبب الطلب</div>
-        <div class="doc-box">${esc(request.reason || 'لا يوجد')}</div>
-      </div>
-
-      <div class="doc-section">
-        <div class="doc-section__title">قرار الإدارة</div>
+      ${section('قرار الإدارة', `
         <div class="doc-grid" style="margin-bottom:12px">
           ${row('الحالة', status.ar)}
           ${row('تاريخ القرار', request.decidedAt ? formatDate(request.decidedAt) : '—')}
@@ -143,249 +294,543 @@ export function buildRequestSheet(request, employee = {}, manager = {}) {
         </div>
         <span class="doc-status doc-status--${status.cls}">${esc(status.ar)}</span>
         ${request.managerResponse
-          ? `<div class="doc-box" style="margin-top:12px">${esc(request.managerResponse)}</div>`
-          : ''}
-      </div>
+          ? `<div class="doc-box" style="margin-top:12px">${esc(request.managerResponse)}</div>` : ''}`)}
 
-      <div class="doc-signatures">
-        <div class="doc-sign">
-          <div class="doc-sign__line"></div>
-          <div class="doc-sign__label">توقيع الموظف</div>
-        </div>
-        <div class="doc-sign">
-          <div class="doc-sign__line"></div>
-          <div class="doc-sign__label">توقيع الإدارة</div>
-        </div>
-      </div>
-
-      ${sheetFooter()}
-    </div>`;
+      ${signatures([
+        { role: 'الموظف', name: employee.displayName },
+        { role: 'الإدارة', name: manager.displayName || '' }
+      ])}
+    `,
+    sheetFooter()
+  );
 }
 
 /** Printable employee / team report. `sections` = [{title, rows:[[k,v],…]}] */
 export function buildReportSheet({ title, subtitle, periodLabel, employee = {}, sections = [], tables = [] }) {
-  return `
-    <div class="doc-sheet">
-      ${sheetHeader(title, subtitle, '')}
-      <div class="doc-section">
-        <div class="doc-grid">
-          ${employee.displayName ? row('الموظف', employee.displayName) : ''}
-          ${employee.rolesLabel ? row('المسمى الوظيفي', employee.rolesLabel) : ''}
-          ${row('الفترة', periodLabel)}
-          ${row('تاريخ الإصدار', formatDate(new Date()))}
-        </div>
-      </div>
-      ${sections.map((section) => `
-        <div class="doc-section">
-          <div class="doc-section__title">${esc(section.title)}</div>
-          <div class="doc-grid">
-            ${section.rows.map(([k, v]) => row(k, v)).join('')}
-          </div>
-        </div>`).join('')}
-      ${tables.map((table) => `
-        <div class="doc-section">
-          <div class="doc-section__title">${esc(table.title)}</div>
-          <table class="doc-table">
-            <thead><tr>${table.head.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead>
-            <tbody>${table.rows.map((r) =>
-              `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody>
-          </table>
-        </div>`).join('')}
-      ${sheetFooter('تقرير آلي — البيانات مستخرجة من قاعدة بيانات النظام')}
-    </div>`;
+  return sheet(
+    sheetHeader({
+      title,
+      meta: [['الفترة', periodLabel]],
+      party: employee.displayName
+        ? { label: 'الموظف', name: employee.displayName, lines: [employee.rolesLabel] }
+        : { label: 'النطاق', name: subtitle || 'الفريق كاملاً' }
+    }),
+    `
+      ${sections.map((s) => section(s.title, `<div class="doc-grid">
+        ${s.rows.map(([k, v]) => row(k, v)).join('')}
+      </div>`)).join('')}
+      ${tables.map((table) => section(table.title, `
+        <table class="doc-table">
+          <thead><tr>${table.head.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead>
+          <tbody>${table.rows.map((r) =>
+            `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody>
+        </table>`)).join('')}
+    `,
+    sheetFooter({ note: 'تقرير آلي — البيانات مستخرجة من قاعدة بيانات النظام' })
+  );
 }
+
+/* ---------------------------------------------------------------- money */
 
 /** Finance status pill → the four tones `doc-status` supports. */
 const TONE_CLASS = { success: 'approved', danger: 'rejected', warning: 'pending', neutral: 'neutral' };
 const toneClass = (tone) => TONE_CLASS[tone] || 'neutral';
 
-/** Invoice — items, totals, and the balance still owed. */
-export function buildInvoiceSheet(invoice, { statusLabel, statusTone } = {}) {
-  const balance = invoice.balance ?? (invoice.total - (invoice.paid || 0));
+function itemsTable(items, { quantityLabel = 'الكمية' } = {}) {
   return `
-    <div class="doc-sheet">
-      ${sheetHeader('فاتورة', invoice.clientName, invoice.invoiceNo)}
+    <table class="doc-table">
+      <colgroup><col><col style="width:70px"><col style="width:120px"><col style="width:120px"></colgroup>
+      <thead><tr>
+        <th>الوصف</th><th class="num">${esc(quantityLabel)}</th>
+        <th class="num">سعر الوحدة</th><th class="num">المبلغ</th>
+      </tr></thead>
+      <tbody>${(items || []).map((it) => `
+        <tr>
+          <td>${esc(it.description)}</td>
+          <td class="num">${esc(String(it.quantity))}</td>
+          <td class="num">${esc(formatMinor(it.unitPrice))}</td>
+          <td class="num">${esc(formatMinor(it.total ?? Math.round(it.quantity * it.unitPrice)))}</td>
+        </tr>`).join('')}
+      </tbody>
+    </table>`;
+}
 
-      <div class="doc-section">
-        <div class="doc-grid">
-          ${row('تاريخ الإصدار', formatDate(invoice.issueDate))}
-          ${row('تاريخ الاستحقاق', invoice.dueDate ? formatDate(invoice.dueDate) : '—')}
+/** Invoice — items, totals, and the balance still owed. */
+export function buildInvoiceSheet(invoice, { statusLabel, statusTone, client = null } = {}) {
+  const balance = invoice.balance ?? (invoice.total - (invoice.paid || 0));
+  const paid = invoice.paid || 0;
+  return sheet(
+    sheetHeader({
+      title: 'فاتورة',
+      number: invoice.invoiceNo,
+      numberLabel: 'رقم الفاتورة',
+      date: invoice.issueDate,
+      dateLabel: 'تاريخ الإصدار',
+      meta: [['تاريخ الاستحقاق', invoice.dueDate ? formatDate(invoice.dueDate) : '']],
+      party: {
+        label: 'فاتورة إلى',
+        name: invoice.clientName,
+        lines: [client?.contactPerson, client?.phone, client?.email]
+      }
+    }),
+    `
+      ${itemsTable(invoice.items)}
+
+      <div class="doc-summary">
+        <div class="doc-summary__note">
+          ${statusLabel ? `
+            <span class="doc-label">الحالة</span>
+            <span class="doc-status doc-status--${toneClass(statusTone)}">${esc(statusLabel)}</span>` : ''}
+          <span class="doc-label" style="margin-top:14px">${paid ? 'المتبقي كتابةً' : 'المبلغ كتابةً'}</span>
+          <div class="doc-summary__words">${esc(dinarsInWords((paid ? balance : invoice.total) / 100))}</div>
         </div>
-        ${statusLabel ? `<span class="doc-status doc-status--${toneClass(statusTone)}" style="margin-top:10px;display:inline-block">${esc(statusLabel)}</span>` : ''}
-      </div>
-
-      <div class="doc-section">
-        <div class="doc-section__title">البنود</div>
-        <table class="doc-table">
-          <thead><tr><th>الوصف</th><th class="num">الكمية</th><th class="num">سعر الوحدة</th><th class="num">الإجمالي</th></tr></thead>
-          <tbody>${(invoice.items || []).map((it) => `
-            <tr>
-              <td>${esc(it.description)}</td>
-              <td class="num">${esc(String(it.quantity))}</td>
-              <td class="num">${esc(formatMinor(it.unitPrice))}</td>
-              <td class="num">${esc(formatMinor(it.total))}</td>
-            </tr>`).join('')}
-          </tbody>
-        </table>
-
         <div class="doc-totals">
           ${total('المجموع الفرعي', formatMinor(invoice.subtotal))}
-          ${invoice.discount ? total('الخصم', `− ${formatMinor(invoice.discount)}`) : ''}
+          ${invoice.discount ? total('الخصم', formatMinor(invoice.discount)) : ''}
           ${invoice.tax ? total(`الضريبة (${invoice.taxRate}%)`, formatMinor(invoice.tax)) : ''}
-          ${total('الإجمالي', formatMinor(invoice.total), true)}
-          ${total('المحصّل', formatMinor(invoice.paid || 0))}
-          ${total('المتبقي', formatMinor(balance))}
+          ${paid ? total('الإجمالي', formatMinor(invoice.total)) : ''}
+          ${paid ? total('المحصّل', formatMinor(paid)) : ''}
+          ${total(paid ? 'المتبقي' : 'الإجمالي', formatMinor(paid ? balance : invoice.total), true)}
         </div>
       </div>
 
-      ${invoice.notes ? `
-      <div class="doc-section">
-        <div class="doc-section__title">ملاحظات</div>
-        <div class="doc-box">${esc(invoice.notes)}</div>
-      </div>` : ''}
-
-      <div class="doc-signatures">
-        <div class="doc-sign"><div class="doc-sign__line"></div><div class="doc-sign__label">توقيع الوكالة</div></div>
-        <div class="doc-sign"><div class="doc-sign__line"></div><div class="doc-sign__label">توقيع العميل</div></div>
-      </div>
-      ${sheetFooter()}
-    </div>`;
+      ${invoice.notes ? section('ملاحظات', `<div class="doc-box">${esc(invoice.notes)}</div>`) : ''}
+    `,
+    sheetFooter({ payment: true, reference: invoice.invoiceNo })
+  );
 }
 
 /** Service contract — value, cycle, term and the services it covers. */
 export function buildContractSheet(contract, { billingCycleLabel } = {}) {
-  return `
-    <div class="doc-sheet">
-      ${sheetHeader('عقد خدمات', contract.clientName, contract.contractNo)}
+  return sheet(
+    sheetHeader({
+      title: 'عقد خدمات',
+      number: contract.contractNo,
+      numberLabel: 'رقم العقد',
+      date: contract.startDate,
+      dateLabel: 'تاريخ البداية',
+      meta: [['تاريخ النهاية', contract.endDate ? formatDate(contract.endDate) : '']],
+      party: { label: 'العميل', name: contract.clientName }
+    }),
+    `
+      ${section('تفاصيل الباقة', `<div class="doc-grid">
+        ${row('اسم الباقة', contract.title)}
+        ${row('قيمة الباقة', formatMinor(contract.value))}
+        ${row('دورة الدفع', billingCycleLabel || contract.billingCycle)}
+        ${row('مدة العقد', `${formatDate(contract.startDate)} — ${formatDate(contract.endDate)}`)}
+      </div>`)}
 
-      <div class="doc-section">
-        <div class="doc-grid">
-          ${row('العميل', contract.clientName)}
-          ${row('اسم الباقة', contract.title)}
-          ${row('قيمة الباقة', formatMinor(contract.value))}
-          ${row('دورة الدفع', billingCycleLabel || contract.billingCycle)}
-          ${row('تاريخ البداية', formatDate(contract.startDate))}
-          ${row('تاريخ النهاية', formatDate(contract.endDate))}
-        </div>
-      </div>
+      ${contract.services?.length ? section('الخدمات المشمولة', list(contract.services)) : ''}
+      ${contract.notes ? section('ملاحظات', `<div class="doc-box">${esc(contract.notes)}</div>`) : ''}
 
-      ${contract.services?.length ? `
-      <div class="doc-section">
-        <div class="doc-section__title">الخدمات المشمولة</div>
-        <div class="doc-box">${esc(contract.services.join('، '))}</div>
-      </div>` : ''}
-
-      ${contract.notes ? `
-      <div class="doc-section">
-        <div class="doc-section__title">ملاحظات</div>
-        <div class="doc-box">${esc(contract.notes)}</div>
-      </div>` : ''}
-
-      <div class="doc-signatures">
-        <div class="doc-sign"><div class="doc-sign__line"></div><div class="doc-sign__label">توقيع الوكالة</div></div>
-        <div class="doc-sign"><div class="doc-sign__line"></div><div class="doc-sign__label">توقيع العميل</div></div>
-      </div>
-      ${sheetFooter()}
-    </div>`;
+      ${signatures([
+        { role: 'الطرف الأول', name: company.legalName || company.agencyName },
+        { role: 'الطرف الثاني', name: contract.clientName }
+      ])}
+    `,
+    sheetFooter()
+  );
 }
 
 /** Expense record — what for, how much, and its approval state. */
 export function buildExpenseSheet(expense, { categoryLabel, statusLabel, statusTone } = {}) {
-  return `
-    <div class="doc-sheet">
-      ${sheetHeader('سند صرف / مصروف', expense.description, expense.expenseNo)}
+  return sheet(
+    sheetHeader({
+      title: 'سند صرف',
+      number: expense.expenseNo,
+      numberLabel: 'رقم السند',
+      date: expense.spentAt,
+      party: { label: 'المستفيد', name: expense.vendor || '—', lines: [expense.clientName] }
+    }),
+    `
+      ${section('تفاصيل المصروف', `<div class="doc-grid">
+        ${row('الوصف', expense.description)}
+        ${row('التصنيف', categoryLabel || expense.category)}
+        ${row('التاريخ', formatDate(expense.spentAt))}
+        ${row('العميل المرتبط', expense.clientName || 'مصروف عام')}
+      </div>`)}
 
-      <div class="doc-section">
-        <div class="doc-grid">
-          ${row('الوصف', expense.description)}
-          ${row('المبلغ', formatMinor(expense.amount))}
-          ${row('التصنيف', categoryLabel || expense.category)}
-          ${row('التاريخ', formatDate(expense.spentAt))}
-          ${row('الجهة / المورد', expense.vendor)}
-          ${row('العميل المرتبط', expense.clientName || 'مصروف عام')}
-        </div>
-        ${statusLabel ? `<span class="doc-status doc-status--${toneClass(statusTone)}" style="margin-top:10px;display:inline-block">${esc(statusLabel)}</span>` : ''}
-      </div>
+      <div class="doc-totals">${total('المبلغ', formatMinor(expense.amount), true)}</div>
 
-      ${expense.notes ? `
-      <div class="doc-section">
-        <div class="doc-section__title">ملاحظات</div>
-        <div class="doc-box">${esc(expense.notes)}</div>
+      ${statusLabel ? `<div style="margin-top:18px">
+        <span class="doc-status doc-status--${toneClass(statusTone)}">${esc(statusLabel)}</span>
       </div>` : ''}
 
-      <div class="doc-signatures">
-        <div class="doc-sign"><div class="doc-sign__line"></div><div class="doc-sign__label">اعتماد المحاسب</div></div>
-        <div class="doc-sign"><div class="doc-sign__line"></div><div class="doc-sign__label">اعتماد الإدارة</div></div>
-      </div>
-      ${sheetFooter()}
-    </div>`;
+      ${expense.notes ? section('ملاحظات', `<div class="doc-box">${esc(expense.notes)}</div>`) : ''}
+
+      ${signatures([
+        { role: 'اعتماد المحاسب' },
+        { role: 'اعتماد الإدارة' }
+      ])}
+    `,
+    sheetFooter()
+  );
 }
 
 /** Receipt voucher — proof a payment against an invoice was collected. */
 export function buildReceiptSheet(payment, { methodLabel } = {}) {
-  return `
-    <div class="doc-sheet">
-      ${sheetHeader('سند قبض', payment.clientName, payment.receiptNo)}
+  return sheet(
+    sheetHeader({
+      title: 'سند قبض',
+      number: payment.receiptNo,
+      numberLabel: 'رقم السند',
+      date: payment.paidAt,
+      dateLabel: 'تاريخ الاستلام',
+      meta: [['الفاتورة', payment.invoiceNo, true]],
+      party: { label: 'استلمنا من', name: payment.clientName }
+    }),
+    `
+      ${section('تفاصيل الدفعة', `<div class="doc-grid">
+        ${row('طريقة الدفع', methodLabel || payment.method)}
+        ${row('المرجع', payment.reference, true)}
+        ${row('المبلغ كتابةً', dinarsInWords((payment.amount || 0) / 100))}
+      </div>`)}
 
-      <div class="doc-section">
-        <div class="doc-grid">
-          ${row('العميل', payment.clientName)}
-          ${row('الفاتورة', payment.invoiceNo)}
-          ${row('المبلغ المستلم', formatMinor(payment.amount))}
-          ${row('طريقة الدفع', methodLabel || payment.method)}
-          ${row('تاريخ الاستلام', formatDate(payment.paidAt))}
-          ${row('المرجع', payment.reference, true)}
-        </div>
-        ${payment.voided ? '<span class="doc-status doc-status--rejected" style="margin-top:10px;display:inline-block">سند ملغى</span>' : ''}
-      </div>
+      <div class="doc-totals">${total('المبلغ المستلم', formatMinor(payment.amount), true)}</div>
 
-      ${payment.notes ? `
-      <div class="doc-section">
-        <div class="doc-section__title">ملاحظات</div>
-        <div class="doc-box">${esc(payment.notes)}</div>
-      </div>` : ''}
+      ${payment.voided ? `<div style="margin-top:18px">
+        <span class="doc-status doc-status--rejected">سند ملغى</span></div>` : ''}
 
-      <div class="doc-signatures">
-        <div class="doc-sign"><div class="doc-sign__line"></div><div class="doc-sign__label">استلم المبلغ</div></div>
-        <div class="doc-sign"><div class="doc-sign__line"></div><div class="doc-sign__label">دفع المبلغ (العميل)</div></div>
-      </div>
-      ${sheetFooter()}
-    </div>`;
+      ${payment.notes ? section('ملاحظات', `<div class="doc-box">${esc(payment.notes)}</div>`) : ''}
+
+      ${signatures([
+        { role: 'المستلم', name: company.legalName || company.agencyName },
+        { role: 'الدافع', name: payment.clientName }
+      ])}
+    `,
+    sheetFooter()
+  );
 }
 
 /** Ad budget statement — received / spent / remaining for one client & month. */
 export function buildAdBudgetSheet(budget, { platformLabel } = {}) {
   const remaining = (budget.received || 0) - (budget.spent || 0);
-  return `
-    <div class="doc-sheet">
-      ${sheetHeader('كشف ميزانية إعلانات', budget.clientName, budget.period)}
-
-      <div class="doc-section">
-        <div class="doc-grid">
-          ${row('العميل', budget.clientName)}
-          ${row('المنصة', platformLabel || budget.platform)}
-          ${row('الشهر', budget.period)}
-          ${row('المستلم من العميل', formatMinor(budget.received))}
-          ${row('المصروف على الإعلانات', formatMinor(budget.spent || 0))}
-          ${row('المتبقي', formatMinor(remaining))}
-        </div>
+  return sheet(
+    sheetHeader({
+      title: 'كشف ميزانية إعلانات',
+      number: budget.period,
+      numberLabel: 'الشهر',
+      meta: [['المنصة', platformLabel || budget.platform]],
+      party: { label: 'العميل', name: budget.clientName }
+    }),
+    `
+      <div class="doc-totals" style="width:100%">
+        ${total('المستلم من العميل', formatMinor(budget.received))}
+        ${total('المصروف على الإعلانات', formatMinor(budget.spent || 0))}
+        ${total('المتبقي', formatMinor(remaining), true)}
       </div>
 
-      <div class="doc-section">
-        <div class="doc-box">
-          هذا المبلغ أموال العميل تمرّ عبر الوكالة لتغطية تكاليف الإعلانات على المنصة أعلاه،
-          ولا تُحتسب ضمن إيرادات الوكالة أو أرباحها.
-        </div>
+      ${section('ملاحظة', `<div class="doc-box">هذا المبلغ أموال العميل تمرّ عبر الوكالة لتغطية تكاليف الإعلانات على المنصة أعلاه، ولا تُحتسب ضمن إيرادات الوكالة أو أرباحها.</div>`)}
+
+      ${budget.notes ? section('ملاحظات', `<div class="doc-box">${esc(budget.notes)}</div>`) : ''}
+    `,
+    sheetFooter()
+  );
+}
+
+/* ------------------------------------------------------------ quotation */
+
+/**
+ * Price quotation — what the agency proposes to do for a client and for how
+ * much, before there is a contract. Laid out the way the agency's own
+ * quotations already read: a subject, a short introduction, the scope of
+ * services as a list, the financial offer, the terms, and three signatures.
+ */
+export function buildQuoteSheet(quote, { client = null } = {}) {
+  const subtotal = quote.subtotal ?? (quote.items || [])
+    .reduce((sum, it) => sum + Math.round(it.quantity * it.unitPrice), 0);
+  const grand = quote.total ?? subtotal - (quote.discount || 0);
+
+  const signers = [
+    { role: quote.clientName, name: client?.contactPerson || '', label: 'توقيع العميل' },
+    ...(company.signatories || []).filter((s) => s?.role || s?.name)
+      .map((s) => ({ role: s.role, name: s.name }))
+  ];
+
+  return sheet(
+    sheetHeader({
+      title: 'عرض سعر',
+      number: quote.quoteNo,
+      numberLabel: 'رقم العرض',
+      date: quote.issueDate,
+      meta: [['صالح حتى', quote.validUntil ? formatDate(quote.validUntil) : '']],
+      party: {
+        label: 'مقدّم إلى',
+        name: quote.clientName,
+        lines: [client?.contactPerson, client?.phone]
+      }
+    }),
+    `
+      ${quote.subject || quote.intro ? `<p class="doc-lead">
+        ${quote.subject ? `<strong>${esc(quote.subject)}</strong>` : ''}
+        ${quote.subject && quote.intro ? '<br>' : ''}${esc(quote.intro || '')}</p>` : ''}
+
+      ${quote.services?.length
+        ? section(`نطاق الخدمات المقدّمة من ${company.agencyName}`,
+            list(quote.services, { columns: quote.services.length > 4 && quote.services.every((s) => s.length <= 48) }))
+        : ''}
+
+      ${section('العرض المالي', `
+        ${itemsTable(quote.items)}
+        <div class="doc-summary">
+          <div class="doc-summary__note">${quote.billingNote ? `
+            <span class="doc-label">ملخص العرض</span>
+            <div class="doc-summary__text">${esc(quote.billingNote)}</div>` : ''}</div>
+          <div class="doc-totals">
+            ${quote.discount ? total('المجموع', formatMinor(subtotal)) : ''}
+            ${quote.discount ? total('الخصم', formatMinor(quote.discount)) : ''}
+            ${total('الإجمالي', formatMinor(grand), true)}
+          </div>
+        </div>`)}
+
+      ${quote.terms?.length ? section('الشروط والأحكام', list(quote.terms)) : ''}
+
+      <div class="doc-closing">
+        <p class="doc-lead" style="margin:4px 0 0">مع خالص الاحترام والتقدير،</p>
+        ${signatures(signers)}
       </div>
+    `,
+    sheetFooter({ payment: true, reference: quote.quoteNo })
+  );
+}
 
-      ${budget.notes ? `
-      <div class="doc-section">
-        <div class="doc-section__title">ملاحظات</div>
-        <div class="doc-box">${esc(budget.notes)}</div>
-      </div>` : ''}
+/* ------------------------------------------------- employment contract */
 
-      ${sheetFooter()}
+const PROBATION = {
+  1: 'الشهر الأول',
+  2: 'الشهران الأولان',
+  3: 'الأشهر الثلاثة الأولى',
+  6: 'الأشهر الستة الأولى'
+};
+
+/** The contract's end: one calendar year from the start, less a day. */
+function oneYearFrom(start) {
+  const date = new Date(start);
+  if (Number.isNaN(date.getTime())) return null;
+  date.setFullYear(date.getFullYear() + 1);
+  date.setDate(date.getDate() - 1);
+  return date;
+}
+
+/**
+ * Employment contract, built from the company's own template.
+ *
+ * The clauses are the template's, word for word where the template was
+ * consistent, with the blanks filled from the form. Two places it was not,
+ * and the generated contract corrects them rather than reproducing them:
+ *
+ *   - Clause four ended the term "بانتهاء السنة المالية في 1 حزيران الأول من
+ *     نفس السنة تاريخ العقد", which names a date and contradicts "سنة واحدة
+ *     ميلادية" before it. It now states the actual end date, a year from the
+ *     start.
+ *   - Clause thirteen counted "مقدمة وأربعة عشر بنداً" while the closing line
+ *     counted thirteen. There are thirteen.
+ */
+export function buildEmploymentContractSheet(d) {
+  const c = company;
+  const start = d.startDate ? new Date(d.startDate) : null;
+  const end = start ? oneYearFrom(start) : null;
+  const probation = PROBATION[d.probationMonths] || `أول ${d.probationMonths} أشهر`;
+  const blank = (value, width = '9em') => value
+    ? `<strong>${esc(value)}</strong>`
+    : `<span style="display:inline-block;min-width:${width};border-bottom:1px dotted #8A909C"></span>`;
+
+  const clause = (n, title, body) => `
+    <div class="doc-clause">
+      <div class="doc-clause__head"><span>البند ${esc(n)}</span>${title ? ` — ${esc(title)}` : ''}</div>
+      ${body}
     </div>`;
+
+  return sheet(
+    sheetHeader({
+      title: 'عقد عمل',
+      date: d.contractDate || new Date(),
+      dateLabel: 'تاريخ العقد',
+      meta: [['تاريخ المباشرة', start ? formatDate(start) : '']],
+      party: {
+        label: 'الطرف الثاني — العامل',
+        name: d.employeeName,
+        lines: [d.jobTitle, d.nationalId ? `الرقم الوطني ${d.nationalId}` : '']
+      }
+    }),
+    `
+      <section class="doc-section">
+        <div class="doc-section__title">أطراف العقد</div>
+        <p class="doc-lead" style="margin-bottom:8px">
+          <strong>الطرف الأول (صاحب العمل):</strong> ${esc(c.legalName)}،
+          ممثَّلة بالسيد ${blank(c.representativeName, '12em')} بصفته ${esc(c.representativeTitle)}،
+          وعنوانها ${esc(c.address)}.
+        </p>
+        <p class="doc-lead" style="margin-bottom:8px">
+          <strong>الطرف الثاني (العامل):</strong> ${blank(d.employeeName, '12em')}،
+          من الجنسية (${blank(d.nationality)})، ويحمل رقماً وطنياً (${blank(d.nationalId, '10em')})،
+          مكان الولادة (${blank(d.birthPlace)})، تاريخ الميلاد (${blank(d.birthDate ? formatDate(d.birthDate) : '')}).
+        </p>
+        <p class="doc-lead" style="margin-bottom:0">
+          إن الطرف الأول يملك ${esc(c.legalName)} في ${esc(c.address)}، والطرف الثاني لديه المؤهلات
+          التي تؤهله للعمل بوظيفة (${blank(d.jobTitle, '10em')}). فقد اتفق الطرفان وهما بكامل الأهلية
+          من أجل التعاقد على ما يلي:
+        </p>
+      </section>
+
+      ${clause('الأول', 'طبيعة العمل', `<p>
+        موافقة الطرف الثاني على العمل تحت إدارة الطرف الأول وإشرافه، أو بإشراف النائب عنه، وفقاً لشروط
+        عقد العمل هذا في وظيفة (${blank(d.jobTitle, '8em')}) أو أي عمل آخر يكلَّف به بشرط ألا يختلف بشكل
+        جوهري عن المهام المكلَّف بها، وذلك وفق ما تقتضيه ضرورة العمل إذا ارتأى الطرف الأول ذلك ووافق
+        الطرف الثاني عليه، بما لا يخالف قانون العمل الأردني.</p>`)}
+
+      ${clause('الثاني', 'فترة التجربة', `<p>
+        تكون ${esc(probation)} فترة اختبار يكون فيها العامل تحت التجربة، فإذا ثبت للطرف الأول أن الطرف
+        الثاني غير مؤهل للعمل انتهت علاقة العمل بينهما وانفسخ العقد دون حاجة إلى إنذار العامل بشكل
+        مسبق، ودون حصوله على تعويض أو مكافأة. ويملك الطرف الثاني الحق ذاته في ترك العمل إذا وجد أنه
+        غير ملائم له، دون المطالبة بأي تعويضات قانونية أو مبالغ مالية لقاء فترة التجربة.</p>`)}
+
+      ${clause('الثالث', 'المهام الإضافية', `<p>
+        يجوز للطرف الأول تكليف الطرف الثاني بمهام وأعمال إضافية بشرط ألا تتعارض مع الإمكانيات
+        والقدرات التي يمتلكها، وألا تختلف بشكل جوهري عن المهمة المذكورة في عقد العمل، وألا يكون
+        في ذلك إجحاف بحق الطرف الثاني.</p>`)}
+
+      ${clause('الرابع', 'مدة العقد', `<p>
+        مدة هذا العقد سنة واحدة ميلادية، تبدأ من تاريخ مباشرة الطرف الثاني للعمل لدى الطرف الأول
+        في ${blank(start ? formatDate(start) : '')}، وتنتهي في ${blank(end ? formatDate(end) : '')}.</p>`)}
+
+      ${clause('الخامس', 'الأجر', `<p>
+        يدفع الطرف الأول للطرف الثاني راتباً شهرياً وقدره: رقماً (${blank(d.salary ? `${d.salary} دينار أردني` : '', '7em')})،
+        كتابةً (${blank(d.salaryWords, '16em')}).
+        وكل عمل إضافي أو مهام إضافية يكلّف بها الطرف الأول الطرف الثاني تكون خاضعة لأحكام قانون
+        العمل الأردني، ويُتفق عليها مسبقاً بموجب كتاب رسمي.</p>`)}
+
+      ${clause('السادس', 'ساعات العمل', `<p>
+        يبدأ الدوام الساعة ${esc(d.workStart || 'التاسعة صباحاً')} وينتهي الساعة
+        ${esc(d.workEnd || 'السادسة مساءً')}، بحيث لا تتجاوز ساعات العمل الرسمي
+        ${esc(String(d.dailyHours || 8))} ساعات عمل يومياً، تتخللها ساعة استراحة متواصلة أو متقطعة
+        حسب ما يراه المسؤول المباشر مناسباً، ويجوز للطرف الأول تعديل ساعات الدوام وفق الحاجة.</p>`)}
+
+      ${clause('السابع', 'الإجازات', `<p>
+        يستحق الطرف الثاني إجازة سنوية مدفوعة الأجر مدتها ${esc(String(d.annualLeaveDays || 14))} يوماً
+        عن كل سنة يقضيها في العمل، ويحق له الحصول عليها بشكل متصل أو متقطع بالتنسيق مع الطرف الأول.</p>`)}
+
+      ${clause('الثامن', 'تعهدات الطرف الثاني', `<p>يتعهد الطرف الثاني للطرف الأول بما يلي:</p>${list([
+        'أن يؤدي جميع الأعمال المكلَّف بها على قدر عالٍ من الدقة والاحترافية، ويولي هذه الوظيفة الاهتمام والعناية المناسبة.',
+        'الالتزام بكامل القوانين والأنظمة المتبعة فنياً ومالياً وإدارياً، وتنفيذ كامل الإجراءات التي يمليها الطرف الأول.',
+        'اتخاذ كامل إجراءات السلامة المهنية، واتباع الإجراءات الأمنية المعمول بها لدى الطرف الأول.',
+        'الحفاظ على السرية التامة وعدم إفشاء أسرار العمل.',
+        'تقديم التقارير الدورية عن سير العمل المكلَّف به.'
+      ])}`)}
+
+      ${clause('التاسع', 'العمل لدى الغير', `<p>
+        لا يجوز للطرف الثاني أن يعمل لدى أي جهة أخرى، حتى خارج أوقات الدوام الرسمي، إلا بموافقة
+        كتابية من الطرف الأول.</p>`)}
+
+      ${clause('العاشر', 'صحة المعلومات', `<p>
+        يقر الطرف الثاني ويتعهد بصحة المعلومات الواردة في سيرته الذاتية وشهاداته وجميع الأوراق التي
+        عُيّن على أساسها في هذه الوظيفة، ويتعهد بالتبليغ عن أي تعديل في أرقام هواتفه أو مكان إقامته.</p>`)}
+
+      ${clause('الحادي عشر', 'القانون الواجب التطبيق', `<p>
+        يخضع هذا العقد لأحكام القوانين الأردنية وقانون العمل الأردني، خاصة فيما يتعلق بالعمل الإضافي
+        والإجازات.</p>`)}
+
+      ${clause('الثاني عشر', 'تسوية النزاعات', `<p>
+        في حال نشوء أي نزاع عن هذا العقد، تكون محكمة صلح ${esc(c.city || 'عمان')} هي المحكمة المختصة
+        بالنظر والفصل فيه.</p>`)}
+
+      ${clause('الثالث عشر', 'نسخ العقد', `<p>
+        حُرّر هذا العقد المؤلَّف من مقدمة وثلاثة عشر بنداً، بما فيها هذا البند، باللغة العربية وعلى
+        نسختين، تسلّم كل طرف نسخة منه.</p>`)}
+
+      <p class="doc-lead" style="margin-top:6px">
+        تعهّد الطرفان بالموافقة على جميع بنود هذا العقد بعد قراءته جيداً وهما بكامل أهليتهما، وتمّ
+        التوقيع على النسختين. حُرّر بتاريخ ${esc(formatDate(d.contractDate || new Date()))}.
+      </p>
+
+      ${signatures([
+        { role: 'الطرف الأول', name: c.representativeName ? `${c.legalName} — ${c.representativeName}` : c.legalName },
+        { role: 'الطرف الثاني', name: d.employeeName }
+      ])}
+    `,
+    sheetFooter({ note: 'عقد عمل — نسخة من نسختين' })
+  );
+}
+
+/* ------------------------------------------------ monthly client report */
+
+/**
+ * What was done for a client in one month: the number a client asks about
+ * first (how much was delivered), then the work itself, what is still under
+ * way, the advertising money if any passed through the agency, and the
+ * account manager's notes.
+ */
+export function buildClientReportSheet(r) {
+  const done = r.completed || [];
+  const open = r.open || [];
+  const ads = r.ads || [];
+
+  return sheet(
+    sheetHeader({
+      title: 'تقرير شهري',
+      dateLabel: 'تاريخ الإصدار',
+      meta: [['عن شهر', r.monthLabel]],
+      party: {
+        label: 'مقدّم إلى',
+        name: r.clientName,
+        lines: [r.contactPerson, r.packageName]
+      }
+    }),
+    `
+      <p class="doc-lead">
+        يسرّنا أن نضع بين أيديكم ملخّص ما أنجزه فريق ${esc(company.agencyName)} لحسابكم خلال
+        شهر ${esc(r.monthLabel)}.
+      </p>
+
+      <div class="doc-stats">
+        <div class="doc-stat"><div class="doc-stat__value">${done.length}</div>
+          <div class="doc-stat__label">مهمة منجزة</div></div>
+        <div class="doc-stat"><div class="doc-stat__value">${r.designs || 0}</div>
+          <div class="doc-stat__label">تصميم</div></div>
+        <div class="doc-stat"><div class="doc-stat__value">${r.videos || 0}</div>
+          <div class="doc-stat__label">فيديو</div></div>
+        <div class="doc-stat"><div class="doc-stat__value">${open.length}</div>
+          <div class="doc-stat__label">قيد التنفيذ</div></div>
+      </div>
+
+      ${section('الأعمال المنجزة', done.length ? `
+        <table class="doc-table">
+          <thead><tr><th>العمل</th><th>النوع</th><th>المخرجات</th><th class="doc-date">تاريخ الإنجاز</th></tr></thead>
+          <tbody>${done.map((t) => `
+            <tr>
+              <td>${esc(t.title)}</td>
+              <td>${esc(t.typeLabel || '—')}</td>
+              <td>${esc(t.output || '—')}</td>
+              <td class="doc-date">${esc(t.doneLabel || '—')}</td>
+            </tr>`).join('')}
+          </tbody>
+        </table>` : '<div class="doc-box">لم تُسجَّل أعمال منجزة خلال هذا الشهر.</div>')}
+
+      ${open.length ? section('قيد التنفيذ', list(open.map((t) =>
+        t.dueLabel ? `${t.title} — الموعد ${t.dueLabel}` : t.title))) : ''}
+
+      ${ads.length ? section('الإعلانات الممولة', `
+        <table class="doc-table">
+          <thead><tr><th>المنصة</th><th class="num">المستلم</th><th class="num">المصروف</th><th class="num">المتبقي</th></tr></thead>
+          <tbody>${ads.map((a) => `
+            <tr>
+              <td>${esc(a.platformLabel)}</td>
+              <td class="num">${esc(formatMinor(a.received))}</td>
+              <td class="num">${esc(formatMinor(a.spent || 0))}</td>
+              <td class="num">${esc(formatMinor((a.received || 0) - (a.spent || 0)))}</td>
+            </tr>`).join('')}
+          </tbody>
+        </table>`) : ''}
+
+      ${r.notes ? section('ملاحظات وتوصيات', `<div class="doc-box">${esc(r.notes)}</div>`) : ''}
+
+      ${signatures([
+        { role: 'مدير الحساب', name: r.managerName || '' },
+        { role: company.agencyName, name: '' }
+      ])}
+    `,
+    sheetFooter()
+  );
 }
 
 /* ---------------------------------------------------------- rendering */
@@ -406,18 +851,102 @@ async function ensureLibs() {
 }
 
 /**
+ * Push any block that would straddle a page edge onto the next page.
+ *
+ * The PDF is one tall image cut into A4 slices, and the cut falls wherever
+ * the 1123rd pixel falls — through the middle of a line of text, half on one
+ * page and half on the next. A one-page invoice never noticed; a thirteen-
+ * clause contract cuts three sentences in half. So before the image is taken,
+ * every block that would cross an edge is moved down to start the next page
+ * instead, with a margin so it does not sit against the cut.
+ *
+ * Blocks are measured one at a time, in order, because moving one moves every
+ * block after it.
+ */
+function paginate(sheetEl) {
+  const PAGE = A4.height;
+  const TOP = 44;               // breathing room at the top of a continuation page
+  const atoms = sheetEl.querySelectorAll([
+    '.doc-lead', '.doc-clause', '.doc-section__title', '.doc-box', '.doc-row',
+    '.doc-list li', '.doc-table thead', '.doc-table tbody tr', '.doc-totals__row',
+    '.doc-stats', '.doc-summary', '.doc-closing', '.doc-signatures', '.doc-figure', '.doc-sheet__footer'
+  ].join(','));
+
+  const origin = sheetEl.getBoundingClientRect().top;
+  for (const el of atoms) {
+    // A clause or a list is measured as a whole only if it fits on a page;
+    // longer ones are left to their own rows and lines.
+    if (el.closest('.doc-clause') && el !== el.closest('.doc-clause') &&
+        el.closest('.doc-clause').dataset.moved) continue;
+
+    const box = el.getBoundingClientRect();
+    const top = box.top - origin;
+    const bottom = box.bottom - origin;
+    const height = bottom - top;
+    if (height <= 0 || height > PAGE - TOP * 2) continue;
+
+    const page = Math.floor(top / PAGE);
+    if (Math.floor((bottom - 1) / PAGE) === page) continue;      // fits where it is
+
+    // Keep a heading with what follows: never leave one at the foot of a page.
+    const push = (page + 1) * PAGE + TOP - top;
+    // A table's first row never leaves its header and heading behind: the
+    // whole section moves instead, as long as it is short enough to.
+    const lead = el.matches('tbody tr:first-child')
+      ? [el.closest('.doc-section'), el.closest('table')].find((box) =>
+          box && box.getBoundingClientRect().height <= PAGE - TOP * 2)
+      : null;
+    if (lead) {
+      const leadTop = lead.getBoundingClientRect().top - origin;
+      const shift = (Math.floor(leadTop / PAGE) + 1) * PAGE + TOP - leadTop;
+      lead.style.marginTop = `${(parseFloat(getComputedStyle(lead).marginTop) || 0) + shift}px`;
+    } else if (el.matches('tr')) {
+      const spacer = document.createElement('tr');
+      spacer.innerHTML = `<td colspan="${el.children.length}" style="height:${push}px;padding:0;border:0"></td>`;
+      el.before(spacer);
+    } else {
+      el.style.marginTop = `${(parseFloat(getComputedStyle(el).marginTop) || 0) + push}px`;
+      if (el.matches('.doc-clause')) el.dataset.moved = '1';
+    }
+  }
+
+  // An orphaned section heading — last thing on a page, its content on the
+  // next — is pushed after the fact, now that the content's position is known.
+  for (const title of sheetEl.querySelectorAll('.doc-section__title')) {
+    const top = title.getBoundingClientRect().top - origin;
+    const next = title.nextElementSibling;
+    if (!next) continue;
+    const nextTop = next.getBoundingClientRect().top - origin;
+    if (Math.floor(top / PAGE) !== Math.floor(nextTop / PAGE)) {
+      const push = Math.ceil(top / PAGE) * PAGE + TOP - top;
+      title.style.marginTop = `${push}px`;
+    }
+  }
+
+  // Stretch the sheet to whole pages, so the footer — the body grows to fill
+  // the space above it — sits at the foot of the last page rather than
+  // wherever the content happened to stop. The 16px allowance matches the
+  // blank strip downloadPdf already declines to make a page of.
+  const pages = Math.max(1, Math.ceil((sheetEl.scrollHeight - 16) / PAGE));
+  sheetEl.style.minHeight = `${pages * PAGE}px`;
+}
+
+/**
  * Rasterise a `.doc-sheet` into a multi-page A4 PDF and download it.
  * @param {string} html     markup from one of the build*Sheet helpers
  * @param {string} fileName without extension
  */
 export async function downloadPdf(html, fileName = 'luma-document') {
+  await primeCompanyProfile();
   const host = stage(html);
   try {
     await ensureLibs();
     await document.fonts?.ready;
 
-    const sheet = host.querySelector('.doc-sheet');
-    const canvas = await window.html2canvas(sheet, {
+    const sheetEl = host.querySelector('.doc-sheet');
+    paginate(sheetEl);
+
+    const canvas = await window.html2canvas(sheetEl, {
       scale: 2,
       backgroundColor: '#ffffff',
       useCORS: true,
@@ -437,7 +966,9 @@ export async function downloadPdf(html, fileName = 'luma-document') {
 
     pdf.addImage(image, 'JPEG', 0, 0, pageW, imgH, undefined, 'FAST');
     remaining -= pageH;
-    while (remaining > 0) {
+    // What spills past the last page edge by less than the footer's own
+    // bottom padding (26px ≈ 19pt) is blank paper, not a page.
+    while (remaining > 12) {
       position -= pageH;
       pdf.addPage();
       pdf.addImage(image, 'JPEG', 0, position, pageW, imgH, undefined, 'FAST');

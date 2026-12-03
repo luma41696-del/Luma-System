@@ -1,147 +1,223 @@
 /* =============================================================================
    Luma Agency — printable document sheet (Arabic RTL)
 
-   Used by js/utils/pdf.js for all seven documents: requests, invoices,
-   contracts, receipts, expenses, ad budgets and reports. They share these
-   classes, so the look is decided once here rather than seven times there.
+   Used by js/utils/pdf.js for every official paper the system issues:
+   invoices, quotations, service contracts, employment contracts, receipts,
+   expenses, ad budgets, administrative requests, and the monthly client and
+   employee reports. They share these classes, so the look is decided once
+   here rather than ten times there.
 
-   Deliberately monochrome. A document that leaves the company is read by
-   people who did not choose our brand colour, often printed in black and
-   white, sometimes faxed or scanned. Ink is the only thing every one of those
-   preserves, so the hierarchy is built from size, weight and space instead of
-   from colour — the accent appears once, as a hairline under the logo.
+   The layout is a letterhead in two bands. A grey band across the top carries
+   who is issuing (mark and company block) and, below it, who the paper is for
+   opposite what it is (title, number, date). The white band underneath is the
+   paper's own content. One accent colour, used for exactly the things a
+   reader looks for first: the total, the document's name in a row of
+   headings, and the rule that opens each section.
 
-   Fixed hex values rather than theme tokens, on purpose: paper does not have a
-   dark mode, and a document exported at midnight must match one exported at
+   Fixed hex values rather than theme tokens, on purpose: paper does not have
+   a dark mode, and a document exported at midnight must match one exported at
    noon.
+
+   No letter-spacing anywhere text can be Arabic. Arabic letters join, and
+   spacing them apart breaks the joins and the shaping with them.
    ============================================================================= */
 
 .doc-sheet {
+  --doc-ink: #15171C;
+  --doc-soft: #5B6270;      /* labels and supporting text — 6.2:1 on white */
+  --doc-faint: #8A909C;     /* hairline-adjacent captions only */
+  --doc-rule: #E4E6EB;
+  --doc-band: #F2F3F6;
+  --doc-accent: #1F4FD1;    /* 6.8:1 on white, 6.1:1 on the band */
+
   width: 794px;               /* A4 @ 96dpi */
   min-height: 1123px;
-  padding: 64px 64px 56px;
-  /* Warm off-white rather than pure white: it reads as paper on screen and
-     prints identically. */
-  background: #FBFBF9;
-  color: #14140F;
+  padding: 0;
+  background: #FFFFFF;
+  color: var(--doc-ink);
   font-family: "Cairo", Arial, sans-serif;
   font-size: 13px;
-  line-height: 1.85;
+  line-height: 1.8;
   direction: rtl;
   text-align: right;
   box-sizing: border-box;
   position: relative;
+  display: flex;
+  flex-direction: column;
+  /* Browsers drop backgrounds when printing unless told not to, and the band
+     is half of what makes this a letterhead. */
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
 }
 
-/* ------------------------------------------------------------------ header */
+/* ------------------------------------------------------------------- band */
 
-.doc-sheet__header {
+.doc-band {
+  background: var(--doc-band);
+  padding: 38px 56px 28px;
+}
+
+/* Mark in the corner the page starts from, the issuer opposite it. */
+.doc-band__top {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 32px;
-  margin-bottom: 52px;
 }
-
-/* The logo sits in the corner the page starts from. */
-.doc-sheet__brand { display: flex; align-items: flex-start; gap: 14px; }
-.doc-sheet__brand img {
-  width: 26px;
-  height: 72px;
-  object-fit: contain;
-  flex: none;
-}
-.doc-sheet__brand-name {
-  font-size: 19px;
-  font-weight: 700;
-  color: #14140F;
+.doc-brand { display: flex; align-items: center; gap: 12px; }
+/* An <img>, not the CSS-mask logo the app uses: html2canvas rasterises this
+   sheet and does not implement mask-image, so a masked mark comes out as a
+   solid block. */
+.doc-brand img { width: 24px; height: 66px; object-fit: contain; flex: none; }
+.doc-brand__name {
+  font-size: 18px;
+  font-weight: 800;
   line-height: 1.05;
-  letter-spacing: 0.34em;
   direction: ltr;
+  letter-spacing: 0.32em;     /* Latin wordmark — the one place tracking is safe */
 }
-.doc-sheet__brand-word {
-  font-size: 9.5px;
-  font-weight: 400;
-  color: #8A8A82;
-  letter-spacing: 0.44em;
+.doc-brand__word {
+  font-size: 9px;
+  color: var(--doc-faint);
   direction: ltr;
-  margin-top: 4px;
-}
-.doc-sheet__brand-sub {
-  font-size: 11.5px;
-  color: #6E6E66;
-  margin-top: 10px;
-  max-width: 260px;
+  letter-spacing: 0.42em;
+  margin-top: 3px;
 }
 
-/* The document's own name, set large and light — the one thing on the page
-   that should be legible across a desk. */
-.doc-sheet__title {
-  font-size: 38px;
-  font-weight: 300;
-  line-height: 1.15;
-  /* No letter-spacing here or below: these hold Arabic, whose letters join,
-     and spacing them apart breaks the joins and the shaping with them. */
-  color: #14140F;
-  margin: 0 0 6px;
+.doc-company {
   text-align: left;
-}
-.doc-sheet__meta {
-  text-align: left;
-  font-size: 12px;
-  color: #6E6E66;
-  min-width: 150px;
-}
-/* The number is text, not a badge: a filled chip is the first thing a
-   photocopier turns into a black smudge. */
-.doc-sheet__no {
-  font-size: 17px;
-  font-weight: 600;
-  color: #14140F;
-  direction: ltr;
-  text-align: left;
-  margin-bottom: 2px;
-}
-/* Kept for any sheet that still renders a standalone subtitle. */
-.doc-sheet__subtitle {
-  font-size: 12px;
-  color: #8A8A82;
-  margin: 0 0 32px;
-}
-
-/* ----------------------------------------------------------------- sections */
-
-.doc-section { margin-bottom: 34px; break-inside: avoid; }
-.doc-section__title {
   font-size: 11px;
-  font-weight: 700;
-  color: #8A8A82;
+  line-height: 1.75;
+  color: var(--doc-soft);
+  max-width: 380px;
+}
+.doc-company__name { font-size: 12.5px; font-weight: 700; color: var(--doc-ink); }
+.doc-company .ltr { direction: ltr; unicode-bidi: isolate; }
+.doc-company__contact span + span::before { content: "  ·  "; white-space: pre; color: var(--doc-faint); }
+
+/* Who the paper is for, opposite what the paper is. */
+.doc-band__bottom {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 32px;
+  margin-top: 28px;
+}
+.doc-party { min-width: 0; max-width: 360px; }
+.doc-label {
+  display: block;
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--doc-soft);
+  margin-bottom: 4px;
+}
+.doc-party__name { font-size: 15px; font-weight: 700; line-height: 1.45; }
+.doc-party__line { font-size: 11.5px; color: var(--doc-soft); line-height: 1.7; }
+.doc-party__line .ltr { direction: ltr; unicode-bidi: isolate; }
+/* A line with no Arabic in it — a phone number, an email — keeps its own
+   order, still set against the same edge as the Arabic lines above it. */
+.doc-party__line[dir="ltr"] { text-align: right; }
+
+.doc-heading { text-align: left; flex: none; }
+.doc-heading__title {
+  font-size: 34px;
+  font-weight: 800;
+  line-height: 1.15;
+  margin: 0 0 12px;
+  /* The app styles h1 for its own dark surfaces; paper is always light. */
+  color: var(--doc-ink);
+}
+.doc-heading__meta {
+  display: grid;
+  grid-template-columns: auto auto;
+  justify-content: end;
+  column-gap: 18px;
+  row-gap: 2px;
+  font-size: 11.5px;
+}
+.doc-heading__meta dt { color: var(--doc-soft); font-weight: 700; }
+.doc-heading__meta dd { margin: 0; font-weight: 600; direction: ltr; unicode-bidi: isolate; }
+
+/* ------------------------------------------------------------------- body */
+
+.doc-body {
+  flex: 1;
+  padding: 28px 56px 14px;
+}
+
+.doc-section { margin-bottom: 20px; break-inside: avoid; }
+.doc-section__title {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--doc-ink);
   padding-bottom: 8px;
-  margin-bottom: 14px;
-  border-bottom: 1px solid #E4E4DE;
+  margin-bottom: 12px;
+  border-bottom: 2px solid var(--doc-accent);
+  display: inline-block;
+  min-width: 120px;
+}
+
+.doc-lead {
+  font-size: 13px;
+  line-height: 2;
+  margin: 0 0 16px;
 }
 
 .doc-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 6px 40px;
+  gap: 4px 40px;
 }
-
 .doc-row { display: flex; gap: 12px; font-size: 12.5px; align-items: baseline; }
-.doc-row__k { color: #8A8A82; min-width: 104px; flex: none; font-weight: 400; }
-.doc-row__v { color: #14140F; font-weight: 600; word-break: break-word; }
-.doc-row__v.ltr { direction: ltr; text-align: right; }
+.doc-row__k { color: var(--doc-soft); min-width: 108px; flex: none; }
+.doc-row__v { font-weight: 600; word-break: break-word; }
+.doc-row__v.ltr { direction: ltr; text-align: right; unicode-bidi: isolate; }
 
 .doc-box {
-  background: #F4F4F0;
-  border: 1px solid #E4E4DE;
-  border-radius: 4px;
+  background: var(--doc-band);
+  border-radius: 6px;
   padding: 14px 16px;
   font-size: 12.5px;
-  line-height: 1.9;
-  color: #34342C;
+  line-height: 1.95;
   white-space: pre-wrap;
 }
+
+/* Bulleted lists — scope of services, terms, undertakings. The marker is the
+   accent so a list of fifteen lines still reads as fifteen items. */
+.doc-list { margin: 0; padding: 0; list-style: none; }
+.doc-list li {
+  position: relative;
+  padding-inline-start: 18px;
+  font-size: 12.5px;
+  line-height: 1.85;
+}
+/* A long list of short items — a scope of services — reads in two columns
+   and takes half the page. */
+.doc-list--cols { columns: 2; column-gap: 36px; }
+.doc-list--cols li { break-inside: avoid; }
+.doc-list li::before {
+  content: "";
+  position: absolute;
+  right: 2px;                 /* physical, not inset-inline-start: html2canvas
+                                 copies computed styles and the sheet is
+                                 always right-to-left */
+  top: 0.8em;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--doc-accent);
+}
+/* html2canvas sets Cairo's glyphs about 5px lower in their line than the
+   browser does, so in the PDF the same dot sits level with the tops of the
+   letters. Lowered there only; print keeps the browser's own layout. */
+.pdf-stage .doc-list li::before { top: calc(0.8em + 5px); }
+
+/* Numbered clauses — contracts. */
+.doc-clause { margin-bottom: 14px; break-inside: avoid; }
+.doc-clause__head { font-size: 12.5px; font-weight: 800; margin-bottom: 2px; }
+.doc-clause__head span { color: var(--doc-accent); }
+.doc-clause p { margin: 0; font-size: 12.5px; line-height: 1.95; }
+.doc-clause .doc-list { margin-top: 4px; }
 
 /* Status is a word with a rule under it, not a coloured pill — it survives a
    black-and-white print, which a pale green chip does not. */
@@ -150,14 +226,14 @@
   font-size: 12px;
   font-weight: 700;
   padding-bottom: 3px;
-  border-bottom: 2px solid #14140F;
+  border-bottom: 2px solid var(--doc-ink);
 }
 .doc-status--approved { border-bottom-color: #15803D; color: #15803D; }
 .doc-status--rejected { border-bottom-color: #B91C1C; color: #B91C1C; }
 .doc-status--pending  { border-bottom-color: #A16207; color: #A16207; }
-.doc-status--neutral  { border-bottom-color: #8A8A82; color: #4A4A42; }
+.doc-status--neutral  { border-bottom-color: var(--doc-faint); color: var(--doc-soft); }
 
-/* ------------------------------------------------------------------- tables */
+/* ------------------------------------------------------------------ tables */
 
 .doc-table {
   width: 100%;
@@ -166,87 +242,167 @@
 }
 .doc-table th,
 .doc-table td {
-  padding: 11px 4px;
+  padding: 10px 4px;
   text-align: right;
-  border-bottom: 1px solid #EAEAE4;
+  border-bottom: 1px solid var(--doc-rule);
 }
 .doc-table th {
-  font-size: 11px;
-  font-weight: 700;
-  color: #8A8A82;
-  border-bottom: 1px solid #14140F;
-  padding-bottom: 9px;
+  font-size: 10.5px;
+  font-weight: 800;
+  color: var(--doc-soft);
+  padding-top: 0;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--doc-rule);
 }
-/* Money lines up on the decimal, which is the only way a column of figures
-   can be checked by eye. */
+.doc-table td:first-child { font-weight: 600; }
+/* Figures line up on the edge they are read from, which is the only way a
+   column of them can be checked by eye. */
 .doc-table td.num,
 .doc-table th.num {
+  /* The app's .num is inline-block for figures inside prose; a table cell
+     that becomes inline-block leaves the row and stacks under its siblings. */
+  display: table-cell;
+  padding-inline-start: 14px;
   text-align: left;
   direction: ltr;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.doc-table tr:last-child td { border-bottom: 0; }
+
+/* An Arabic date in a table: on the figures' edge, but in its own order. */
+.doc-table td.doc-date,
+.doc-table th.doc-date { text-align: left; white-space: nowrap; }
 
 /* The totals block sits under the figures it sums, in the same column. */
 .doc-totals {
   margin-inline-start: auto;
-  width: 58%;
-  margin-top: 18px;
+  width: 50%;
+  margin-top: 6px;
 }
 .doc-totals__row {
   display: flex;
   justify-content: space-between;
+  align-items: baseline;
   gap: 24px;
-  font-size: 12.5px;
-  padding: 7px 4px;
+  font-size: 12px;
+  padding: 9px 4px;
+  border-bottom: 1px solid var(--doc-rule);
 }
-.doc-totals__row span:last-child {
+.doc-totals__row > span:first-child { color: var(--doc-soft); font-weight: 700; }
+.doc-totals__row > span:last-child {
   direction: ltr;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
 }
-.doc-totals__row--grand {
-  border-top: 1px solid #14140F;
-  margin-top: 6px;
-  padding-top: 12px;
-  font-size: 15px;
-  font-weight: 700;
+/* The one number on the page people look for, so the one in the accent. */
+.doc-totals__row--grand { border-bottom: 0; padding-top: 12px; }
+.doc-totals__row--grand > span:first-child { color: var(--doc-ink); font-size: 13px; }
+.doc-totals__row--grand > span:last-child {
+  color: var(--doc-accent);
+  font-size: 20px;
+  font-weight: 800;
 }
+
+/* Under a table: a sentence about the price on the side the page is read
+   from, the totals on the other, where the figures they sum are. */
+.doc-summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 32px;
+  margin-top: 6px;
+}
+.doc-summary__note { flex: 1; min-width: 0; padding-bottom: 10px; }
+.doc-summary__text { font-size: 13.5px; font-weight: 700; }
+.doc-summary__words { font-size: 12.5px; font-weight: 600; line-height: 1.7; }
+.doc-summary .doc-totals { width: 50%; flex: none; margin: 0; }
+/* On an invoice the summary stands on its own, so it keeps a section's gap. */
+.doc-body > .doc-summary { margin-bottom: 26px; }
+
+/* A plain figure stated in a sentence — "600 دينار أردني لمدة 3 أشهر". */
+.doc-figure {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.doc-figure strong {
+  color: var(--doc-accent);
+  font-size: 22px;
+  font-weight: 800;
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+/* ------------------------------------------------------------------- stats */
+
+/* A row of headline numbers — the client report's opening line. */
+.doc-stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+  margin-bottom: 26px;
+}
+.doc-stat {
+  background: var(--doc-band);
+  border-radius: 6px;
+  padding: 12px 14px;
+}
+.doc-stat__value {
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+.doc-stat:first-child .doc-stat__value { color: var(--doc-accent); }
+.doc-stat__label { font-size: 10.5px; color: var(--doc-soft); font-weight: 700; }
 
 /* --------------------------------------------------------------- signatures */
 
 .doc-signatures {
   display: flex;
-  gap: 56px;
-  margin-top: 56px;
+  gap: 40px;
+  margin-top: 28px;
   break-inside: avoid;
 }
-.doc-sign { flex: 1; }
+.doc-sign { flex: 1; min-width: 0; }
+.doc-sign__role { font-size: 11px; color: var(--doc-soft); font-weight: 700; }
+.doc-sign__name { font-size: 12.5px; font-weight: 700; min-height: 1.6em; }
 .doc-sign__line {
-  border-bottom: 1px solid #14140F;
-  height: 46px;
+  border-bottom: 1px solid var(--doc-ink);
+  height: 30px;
 }
+/* The closing line and the signatures under it are one block: a page break
+   between them leaves a courtesy with nobody signing it. */
+.doc-closing { break-inside: avoid; }
 .doc-sign__label {
-  font-size: 11px;
-  color: #8A8A82;
-  margin-top: 8px;
+  font-size: 10.5px;
+  color: var(--doc-faint);
+  margin-top: 6px;
 }
 
 /* ------------------------------------------------------------------ footer */
 
 .doc-sheet__footer {
-  position: absolute;
-  inset-inline: 64px;
-  bottom: 40px;
+  margin: 0 56px;
+  padding: 12px 0 26px;
+  border-top: 1px solid var(--doc-rule);
   display: flex;
   justify-content: space-between;
+  align-items: flex-end;
   gap: 24px;
-  padding-top: 14px;
-  border-top: 1px solid #E4E4DE;
   font-size: 10.5px;
-  color: #9A9A92;
+  color: var(--doc-soft);
 }
+.doc-footer__pay { line-height: 1.8; }
+.doc-footer__pay b { color: var(--doc-ink); font-weight: 800; }
+.doc-footer__pay .ltr { direction: ltr; unicode-bidi: isolate; }
+.doc-footer__bank { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; }
+.doc-footer__bank > span { display: inline-block; unicode-bidi: isolate; }
+.doc-footer__sep { color: var(--doc-accent); }
+.doc-footer__tagline { font-weight: 800; color: var(--doc-ink); font-size: 11.5px; }
+.doc-footer__stamp { text-align: left; color: var(--doc-faint); white-space: nowrap; }
 
 /* ------------------------------------------------------------------- print */
 
@@ -281,25 +437,17 @@
        is already A4, so holding that floor pushes past it. */
     min-height: 0;
     height: auto;
-    padding: 0;
-    background: #fff;
   }
-  /* Nothing trailing may create a page of its own. */
-  .doc-sheet > *:last-child { margin-bottom: 0 !important; }
+  .doc-body > *:last-child { margin-bottom: 0 !important; }
 
   /* Tighter on paper than on screen: the same content has to clear a printable
      area smaller than the sheet it was laid out in. */
-  .doc-section { margin-bottom: 22px; }
-  .doc-sheet__header { margin-bottom: 34px; }
-  .doc-signatures { margin-top: 34px; }
+  .doc-band { padding: 28px 32px 24px; }
+  .doc-band__bottom { margin-top: 26px; }
+  .doc-body { padding: 24px 32px 12px; }
+  .doc-section { margin-bottom: 18px; }
+  .doc-signatures { margin-top: 26px; }
+  .doc-sheet__footer { margin: 0 32px; padding-bottom: 0; }
 
-  /* Absolute positioning is what pins the footer to the bottom of the A4 box
-     on screen; on paper the page break decides, so it goes back in flow. */
-  .doc-sheet__footer {
-    position: static;
-    inset-inline: auto;
-    margin-top: 28px;
-  }
-
-  @page { size: A4; margin: 12mm; }
+  @page { size: A4; margin: 10mm; }
 }

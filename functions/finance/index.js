@@ -346,3 +346,131 @@ exports.saveContract = onCall(opts, async (request) => {
   });
   return { id: ref.id, contractNo: number };
 });
+
+/* ========================================================================== */
+/* Quotations                                                                 */
+/* ========================================================================== */
+
+const QUOTE_STATUSES = ['draft', 'sent', 'accepted', 'rejected'];
+
+/**
+ * A price quotation: what the agency offers to do and for how much, before
+ * there is a contract. It may go to someone who is not a client yet, so the
+ * client is either picked from the list or simply named.
+ *
+ * Numbered here, like invoices, so two people quoting at once never print
+ * the same number.
+ */
+exports.saveQuote = onCall(opts, async (request) => {
+  const caller = requireAuth(request);
+  requirePermission(caller, 'finance.manage');
+
+  const data = request.data || {};
+  const quoteId = str(data.quoteId, { max: 128, required: false, field: 'عرض السعر' });
+  const clientId = str(data.clientId, { max: 128, required: false, field: 'العميل' });
+  let clientName = str(data.clientName, { max: 200, required: false, field: 'اسم العميل' });
+  const issueDate = str(data.issueDate, { max: 10, required: true, field: 'تاريخ العرض' });
+  const validUntil = str(data.validUntil, { max: 10, required: false, field: 'صالح حتى' });
+  assert(!validUntil || new Date(validUntil) >= new Date(issueDate),
+    'تاريخ انتهاء العرض يجب أن يكون بعد تاريخه.');
+
+  const status = str(data.status, { max: 20, required: false, field: 'الحالة' }) || 'draft';
+  assert(QUOTE_STATUSES.includes(status), 'حالة العرض غير صالحة.');
+
+  const lineList = (value, { max, each, field }) =>
+    (Array.isArray(value) ? value : [])
+      .slice(0, max)
+      .map((s) => str(s, { max: each, required: false, field }))
+      .filter(Boolean);
+
+  const items = Array.isArray(data.items) ? data.items : [];
+  assert(items.length > 0, 'أضف بنداً واحداً على الأقل للعرض المالي.');
+  assert(items.length <= 50, 'عدد البنود كبير جداً.');
+  const lines = items.map((item, index) => {
+    const description = str(item.description, {
+      max: 300, required: true, field: `وصف البند ${index + 1}`
+    });
+    const quantity = Number(item.quantity);
+    assert(Number.isFinite(quantity) && quantity > 0, `كمية البند ${index + 1} غير صالحة.`);
+    const unitPrice = money(item.unitPrice, { field: `سعر البند ${index + 1}` });
+    return { description, quantity, unitPrice, total: Math.round(quantity * unitPrice) };
+  });
+
+  const subtotal = lines.reduce((sum, l) => sum + l.total, 0);
+  const discount = money(data.discount, { field: 'الخصم', required: false });
+  assert(discount <= subtotal, 'الخصم أكبر من قيمة العرض.');
+  const total = subtotal - discount;
+  assert(total > 0, 'إجمالي العرض يجب أن يكون أكبر من صفر.');
+
+  if (clientId) {
+    const clientSnap = await db.collection('clients').doc(clientId).get();
+    assert(clientSnap.exists, 'العميل غير موجود.');
+    clientName = clientSnap.data().name || clientName;
+  }
+  assert(clientName, 'اختر العميل أو اكتب اسمه.');
+
+  const payload = {
+    clientId: clientId || null,
+    clientName,
+    issueDate,
+    validUntil: validUntil || null,
+    subject: str(data.subject, { max: 300, required: false, field: 'الموضوع' }),
+    intro: str(data.intro, { max: 2000, required: false, field: 'المقدمة' }),
+    services: lineList(data.services, { max: 40, each: 300, field: 'الخدمة' }),
+    billingNote: str(data.billingNote, { max: 300, required: false, field: 'ملخص العرض' }),
+    items: lines,
+    subtotal,
+    discount,
+    total,
+    currency: 'JOD',
+    terms: lineList(data.terms, { max: 30, each: 500, field: 'الشرط' }),
+    status,
+    updatedAt: FieldValue.serverTimestamp()
+  };
+
+  if (quoteId) {
+    const ref = db.collection('quotes').doc(quoteId);
+    const snap = await ref.get();
+    assert(snap.exists, 'عرض السعر غير موجود.');
+    await ref.update(payload);
+    await writeAudit({ action: 'quote.update', caller, targetId: quoteId, meta: { total } });
+    return { id: quoteId, quoteNo: snap.data().quoteNo };
+  }
+
+  const ref = db.collection('quotes').doc();
+  const number = await db.runTransaction(async (tx) => {
+    const allocated = await nextNumber(tx, 'quotes', 'QT');
+    tx.set(ref, {
+      ...payload,
+      quoteNo: allocated.formatted,
+      quoteSeq: allocated.value,
+      createdBy: caller.uid,
+      createdAt: FieldValue.serverTimestamp()
+    });
+    return allocated.formatted;
+  });
+
+  await writeAudit({
+    action: 'quote.create', caller, targetId: ref.id,
+    meta: { quoteNo: number, clientId: clientId || null, total }
+  });
+  return { id: ref.id, quoteNo: number };
+});
+
+/** Mark a quotation sent, accepted or rejected without reopening it. */
+exports.setQuoteStatus = onCall(opts, async (request) => {
+  const caller = requireAuth(request);
+  requirePermission(caller, 'finance.manage');
+
+  const data = request.data || {};
+  const quoteId = str(data.quoteId, { max: 128, required: true, field: 'عرض السعر' });
+  const status = str(data.status, { max: 20, required: true, field: 'الحالة' });
+  assert(QUOTE_STATUSES.includes(status), 'حالة العرض غير صالحة.');
+
+  const ref = db.collection('quotes').doc(quoteId);
+  const snap = await ref.get();
+  assert(snap.exists, 'عرض السعر غير موجود.');
+  await ref.update({ status, updatedAt: FieldValue.serverTimestamp() });
+  await writeAudit({ action: 'quote.status', caller, targetId: quoteId, meta: { status } });
+  return { id: quoteId, status };
+});

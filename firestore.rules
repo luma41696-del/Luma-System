@@ -416,6 +416,12 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
+    match /quotes/{quoteId} {
+      allow read: if active() && can('fv');
+      // saveQuote numbers and totals them; setQuoteStatus moves them along.
+      allow create, update, delete: if false;
+    }
+
     match /payments/{paymentId} {
       allow read: if active() && can('fv');
       // Receipts are immutable once issued; a correction is a voidPayment,

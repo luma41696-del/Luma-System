@@ -790,6 +790,13 @@ function warmDirectory() {
   // Pre-fetch the employee directory once — pickers across the app reuse it.
   getDirectory().catch((err) => console.warn('[luma] directory prefetch', err.code || err.message));
 
+  // The letterhead, so a paper printed straight away already carries the
+  // company's own name, address and bank details rather than the defaults.
+  // Loaded on demand: the sheet builders are not needed to draw the shell.
+  import('./utils/pdf.js')
+    .then((pdf) => pdf.primeCompanyProfile())
+    .catch((err) => console.warn('[luma] letterhead prefetch', err.message));
+
   // Browser notification permission is deliberately NOT requested here.
   //
   // It used to be asked for from a timer a few seconds after load. A prompt

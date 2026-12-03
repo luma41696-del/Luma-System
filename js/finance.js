@@ -28,7 +28,7 @@ import { createPagedFeed, mountLoadMore } from './utils/paging.js';
 import { initAssistant, toggleAssistant, assistantAvailable } from './ai-assistant.js';
 import {
   buildInvoiceSheet, buildContractSheet, buildExpenseSheet, buildReceiptSheet, buildAdBudgetSheet,
-  downloadPdf, printSheet
+  buildQuoteSheet, companyProfile, primeCompanyProfile, downloadPdf, printSheet
 } from './utils/pdf.js';
 import { paintOverview, paintReports } from './finance-reports.js';
 import { paintTreasury } from './finance-treasury.js';
@@ -139,6 +139,7 @@ async function renderBoard(container, ctx) {
                </button>` : ''}
           ${canManage ? `
             <button class="btn btn--ghost" id="new-expense"><i data-lucide="trending-down"></i> مصروف</button>
+            <button class="btn btn--secondary" id="new-quote"><i data-lucide="file-text"></i> عرض سعر</button>
             <button class="btn btn--secondary" id="new-contract"><i data-lucide="file-signature"></i> عقد جديد</button>
             <button class="btn btn--primary" id="new-invoice"><i data-lucide="receipt"></i> فاتورة جديدة</button>` : ''}
         </div>
@@ -149,6 +150,7 @@ async function renderBoard(container, ctx) {
       <div class="tabs mt-4" id="fin-tabs">
         <button class="tab" data-tab="overview"><i data-lucide="layout-dashboard"></i> لوحة التحكم</button>
         <button class="tab" data-tab="invoices"><i data-lucide="receipt"></i> الفواتير</button>
+        <button class="tab" data-tab="quotes"><i data-lucide="file-text"></i> عروض الأسعار</button>
         <button class="tab" data-tab="contracts"><i data-lucide="file-signature"></i> العقود</button>
         <button class="tab" data-tab="receipts"><i data-lucide="hand-coins"></i> سندات القبض</button>
         <button class="tab" data-tab="expenses"><i data-lucide="trending-down"></i> المصاريف</button>
@@ -165,6 +167,7 @@ async function renderBoard(container, ctx) {
 
   $('#new-invoice')?.addEventListener('click', () => openInvoiceModal(clients));
   $('#new-contract')?.addEventListener('click', () => openContractModal(clients));
+  $('#new-quote')?.addEventListener('click', () => openQuoteModal(clients));
   $('#new-expense')?.addEventListener('click', () => openExpenseModal(clients));
   $('#ai-assistant-btn')?.addEventListener('click', () => toggleAssistant());
 
@@ -225,6 +228,7 @@ async function renderBoard(container, ctx) {
     else if (tab === 'payroll') paintPayroll(host, unsubs);
     else if (tab === 'invoices') paintInvoices(host, unsubs, () => statusFilter, (v) => { statusFilter = v; });
     else if (tab === 'contracts') paintContracts(host, unsubs, clients, canManage);
+    else if (tab === 'quotes') paintQuotes(host, unsubs, clients, canManage);
     else if (tab === 'receipts') paintReceipts(host, unsubs);
     else if (tab === 'expenses') paintExpenses(host, unsubs, clients, canManage);
     else paintAdBudgets(host, unsubs, clients, canManage);
@@ -263,6 +267,12 @@ function paintInvoices(host, unsubs, getFilter, setFilter) {
 
   let rows = [];
   let detach = null;
+
+  // Bound once: the list element outlives every repaint, so binding inside
+  // paint() would add another handler each time the invoices change.
+  unsubs.push(on($('#inv-list'), 'click', '[data-invoice]', (e, node) => {
+    location.hash = `#/finance/${node.dataset.invoice}`;
+  }));
 
   const feed = createPagedFeed({
     pageSize: 25,
@@ -314,9 +324,6 @@ function paintInvoices(host, unsubs, getFilter, setFilter) {
         </table>
       </div>`;
 
-    on(list, 'click', '[data-invoice]', (e, node) => {
-      location.hash = `#/finance/${node.dataset.invoice}`;
-    });
     detach = mountLoadMore(list, feed);
   }
 }
@@ -331,10 +338,39 @@ function paintContracts(host, unsubs, clients, canManage) {
     billingCycleLabel: BILLING_CYCLES[c.billingCycle] || c.billingCycle
   });
 
+  // The buttons are delegated from the list once. Bound inside the snapshot
+  // callback, every change to a contract added another set, and one click on
+  // "تعديل" opened as many dialogs as there had been updates.
+  let rows = [];
+  const listEl = $('#con-list');
+  const find = (id) => rows.find((r) => r.id === id);
+  unsubs.push(
+    on(listEl, 'click', '[data-edit-contract]', (e, node) => {
+      const contract = find(node.dataset.editContract);
+      if (contract) openContractModal(clients, contract);
+    }),
+    on(listEl, 'click', '[data-bill-contract]', (e, node) => {
+      const contract = find(node.dataset.billContract);
+      if (contract) openInvoiceModal(clients, contract);
+    }),
+    on(listEl, 'click', '[data-print-contract]', (e, node) => {
+      const contract = find(node.dataset.printContract);
+      if (contract) primeCompanyProfile().then(() => printSheet(contractSheet(contract)));
+    }),
+    on(listEl, 'click', '[data-pdf-contract]', async (e, node) => {
+      const contract = find(node.dataset.pdfContract);
+      if (!contract) return;
+      setBusy(node, true);
+      try {
+        await downloadPdf(contractSheet(contract), `luma-contract-${contract.contractNo || contract.id.slice(0, 6)}`);
+      } finally { setBusy(node, false); }
+    })
+  );
+
   unsubs.push(onSnapshot(
     query(col('contracts'), orderBy('startDate', 'desc'), limit(200)),
     (snap) => {
-      const rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
       const list = $('#con-list');
       if (!list) return;
 
@@ -388,30 +424,377 @@ function paintContracts(host, unsubs, clients, canManage) {
       }).join('')}</div>`;
 
       refreshIcons(list);
-
-      on(list, 'click', '[data-edit-contract]', (e, node) => {
-        const contract = rows.find((r) => r.id === node.dataset.editContract);
-        if (contract) openContractModal(clients, contract);
-      });
-      on(list, 'click', '[data-bill-contract]', (e, node) => {
-        const contract = rows.find((r) => r.id === node.dataset.billContract);
-        if (contract) openInvoiceModal(clients, contract);
-      });
-      on(list, 'click', '[data-print-contract]', (e, node) => {
-        const contract = rows.find((r) => r.id === node.dataset.printContract);
-        if (contract) printSheet(contractSheet(contract));
-      });
-      on(list, 'click', '[data-pdf-contract]', async (e, node) => {
-        const contract = rows.find((r) => r.id === node.dataset.pdfContract);
-        if (!contract) return;
-        setBusy(node, true);
-        try {
-          await downloadPdf(contractSheet(contract), `luma-contract-${contract.contractNo || contract.id.slice(0, 6)}`);
-        } finally { setBusy(node, false); }
-      });
     },
     (err) => mount($('#con-list'), readError(err, 'العقود'))
   ));
+}
+
+/* --------------------------------------------------------------- quotes */
+
+export const QUOTE_STATUS = {
+  draft:    { ar: 'مسودة',  badge: '' },
+  sent:     { ar: 'مُرسل',  badge: 'info' },
+  accepted: { ar: 'مقبول',  badge: 'success' },
+  rejected: { ar: 'مرفوض',  badge: 'danger' }
+};
+
+/** How long a new quotation stays open, in days. */
+const QUOTE_VALIDITY = 14;
+
+/**
+ * The terms a quotation starts with. Every one can be edited or removed in
+ * the dialog; they are only here so nobody has to type the usual ones again.
+ */
+const DEFAULT_QUOTE_TERMS = [
+  'يُدفع المبلغ مقدماً في بداية كل شهر.',
+  'يلتزم العميل بتزويد الوكالة بالمحتوى والمعلومات اللازمة في الوقت المناسب.',
+  'لا تشمل الأسعار تكاليف الإعلانات الممولة، وتُدفع للمنصات بشكل منفصل.',
+  'أي خدمات خارج نطاق هذا العرض تُسعَّر بشكل منفصل.'
+];
+
+function paintQuotes(host, unsubs, clients, canManage) {
+  host.innerHTML = `<div id="qt-list" class="mt-4">
+    ${'<div class="skeleton skeleton--row"></div>'.repeat(3)}</div>`;
+
+  let rows = [];
+  const listEl = $('#qt-list');
+  const find = (id) => rows.find((r) => r.id === id);
+  const clientOf = (q) => clients.find((c) => c.id === q.clientId) || null;
+  const sheetFor = async (q) => {
+    await primeCompanyProfile();
+    return buildQuoteSheet(q, { client: clientOf(q) });
+  };
+
+  unsubs.push(
+    on(listEl, 'click', '[data-print-quote]', async (e, node) => {
+      const quote = find(node.dataset.printQuote);
+      if (quote) printSheet(await sheetFor(quote));
+    }),
+    on(listEl, 'click', '[data-pdf-quote]', async (e, node) => {
+      const quote = find(node.dataset.pdfQuote);
+      if (!quote) return;
+      setBusy(node, true);
+      try {
+        await downloadPdf(await sheetFor(quote), `luma-quote-${quote.quoteNo || quote.id.slice(0, 6)}`);
+      } finally { setBusy(node, false); }
+    }),
+    on(listEl, 'click', '[data-edit-quote]', (e, node) => {
+      const quote = find(node.dataset.editQuote);
+      if (quote) openQuoteModal(clients, quote);
+    }),
+    on(listEl, 'change', '[data-quote-status]', async (e, node) => {
+      const quote = find(node.dataset.quoteStatus);
+      if (!quote || node.value === quote.status) return;
+      node.disabled = true;
+      try {
+        await callFn('setQuoteStatus', { quoteId: quote.id, status: node.value });
+        toastSuccess(`العرض ${quote.quoteNo}: ${QUOTE_STATUS[node.value].ar}.`);
+      } catch (err) {
+        node.value = quote.status;
+        reportError(err, 'quote-status');
+      } finally { node.disabled = false; }
+    })
+  );
+
+  unsubs.push(onSnapshot(
+    query(col('quotes'), orderBy('issueDate', 'desc'), limit(200)),
+    (snap) => {
+      rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      const list = $('#qt-list');
+      if (!list) return;
+
+      if (!rows.length) {
+        mount(list, emptyState({
+          icon: 'file-text', title: 'لا توجد عروض أسعار',
+          text: canManage ? 'اكتب أول عرض سعر من زر «عرض سعر» في الأعلى.' : ''
+        }));
+        return;
+      }
+
+      const today = toDateInput(new Date());
+      list.innerHTML = `
+        <div class="table-wrap">
+          <table class="table">
+            <thead><tr>
+              <th>رقم العرض</th><th>العميل</th><th>الموضوع</th><th>التاريخ</th>
+              <th>صالح حتى</th><th>الإجمالي</th><th>الحالة</th><th></th>
+            </tr></thead>
+            <tbody>${rows.map((q) => {
+              const open = q.status === 'draft' || q.status === 'sent';
+              const lapsed = open && q.validUntil && q.validUntil < today;
+              const meta = QUOTE_STATUS[q.status] || QUOTE_STATUS.draft;
+              return `
+                <tr>
+                  <td class="is-strong ltr">${esc(q.quoteNo || '—')}</td>
+                  <td>${q.clientId
+                    ? `<a href="#/clients/${attr(q.clientId)}">${esc(q.clientName || '')}</a>`
+                    : esc(q.clientName || '—')}</td>
+                  <td class="truncate" style="max-width:260px">${esc(q.subject || '—')}</td>
+                  <td class="num">${esc(q.issueDate || '—')}</td>
+                  <td class="num" style="${lapsed ? 'color:var(--danger)' : ''}"
+                      title="${lapsed ? 'انتهت صلاحية العرض' : ''}">${esc(q.validUntil || '—')}</td>
+                  <td class="num fw-700">${esc(formatMinor(q.total))}</td>
+                  <td>${canManage
+                    ? `<select class="select select--sm" data-quote-status="${attr(q.id)}"
+                               style="min-width:110px" aria-label="حالة العرض">
+                         ${Object.entries(QUOTE_STATUS).map(([k, v]) =>
+                           `<option value="${k}" ${q.status === k ? 'selected' : ''}>${esc(v.ar)}</option>`).join('')}
+                       </select>`
+                    : `<span class="badge badge--${attr(meta.badge)}">${esc(meta.ar)}</span>`}</td>
+                  <td>
+                    <div class="flex gap-1" style="justify-content:flex-end">
+                      <button class="btn btn--ghost btn--icon btn--sm" data-print-quote="${attr(q.id)}" title="طباعة">
+                        <i data-lucide="printer"></i></button>
+                      <button class="btn btn--ghost btn--icon btn--sm" data-pdf-quote="${attr(q.id)}" title="تصدير PDF">
+                        <i data-lucide="file-down"></i></button>
+                      ${canManage ? `
+                        <button class="btn btn--ghost btn--icon btn--sm" data-edit-quote="${attr(q.id)}" title="تعديل">
+                          <i data-lucide="pencil"></i></button>` : ''}
+                    </div>
+                  </td>
+                </tr>`;
+            }).join('')}
+            </tbody>
+          </table>
+        </div>`;
+      refreshIcons(list);
+    },
+    (err) => mount($('#qt-list'), readError(err, 'عروض الأسعار'))
+  ));
+}
+
+/* --------------------------------------------------------- quote modal */
+
+function openQuoteModal(clients, quote = null) {
+  const isEdit = !!quote;
+  const agency = companyProfile().agencyName;
+  const issue = quote?.issueDate || toDateInput(new Date());
+  const validUntil = quote ? (quote.validUntil || '')
+    : toDateInput(new Date(Date.now() + QUOTE_VALIDITY * 86_400_000));
+  const items = quote?.items?.length
+    ? quote.items
+    : [{ description: 'باقة الخدمات الشهرية', quantity: 1, unitPrice: 0 }];
+
+  const lineRow = (item, index) => `
+    <tr data-line="${index}">
+      <td><input class="input" data-f="description" value="${attr(item.description)}"
+                 placeholder="وصف الخدمة" maxlength="300"></td>
+      <td style="width:90px"><input class="input ltr" data-f="quantity" type="number"
+                 min="1" step="1" value="${attr(String(item.quantity))}"></td>
+      <td style="width:130px"><input class="input ltr" data-f="unitPrice" type="number"
+                 min="0" step="0.01" value="${(item.unitPrice / 100).toFixed(2)}"></td>
+      <td class="num" data-total>${formatMinor(item.quantity * item.unitPrice)}</td>
+      <td style="width:40px">
+        <button class="icon-btn" data-rm-line="${index}" style="width:28px;height:28px" aria-label="حذف البند">
+          <i data-lucide="x" class="icon-sm"></i></button>
+      </td>
+    </tr>`;
+
+  openModal({
+    title: isEdit ? `تعديل عرض السعر ${esc(quote.quoteNo || '')}` : 'عرض سعر جديد',
+    size: 'lg',
+    bodyHTML: `
+      <div class="form-grid">
+        <div class="field">
+          <label class="field__label" for="q-client">العميل</label>
+          <select class="select" id="q-client">
+            <option value="">— عميل جديد (اكتب الاسم) —</option>
+            ${clients.map((c) => `<option value="${attr(c.id)}"
+              ${quote?.clientId === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="field">
+          <label class="field__label" for="q-client-name">اسم العميل <span class="req">*</span></label>
+          <input class="input" id="q-client-name" maxlength="200"
+                 value="${attr(quote?.clientName || '')}" placeholder="اسم الشركة أو الشخص">
+        </div>
+        <div class="field">
+          <label class="field__label" for="q-issue">تاريخ العرض <span class="req">*</span></label>
+          <input class="input" id="q-issue" type="date" value="${attr(issue)}">
+        </div>
+        <div class="field">
+          <label class="field__label" for="q-valid">صالح حتى</label>
+          <input class="input" id="q-valid" type="date" value="${attr(validUntil)}">
+        </div>
+        <div class="field field--full">
+          <label class="field__label" for="q-subject">الموضوع</label>
+          <input class="input" id="q-subject" maxlength="300"
+                 value="${attr(quote?.subject ?? `عرض سعر نطاق الخدمات الشهرية المقدمة من ${agency}`)}">
+        </div>
+        <div class="field field--full">
+          <label class="field__label" for="q-intro">المقدمة</label>
+          <textarea class="textarea" id="q-intro" rows="2" maxlength="2000">${esc(quote?.intro ??
+            'يسرّنا أن نقدّم لكم عرض السعر التالي، آملين أن ينال إعجابكم ويكون بداية لتعاون مثمر.')}</textarea>
+        </div>
+        <div class="field field--full">
+          <label class="field__label" for="q-services">نطاق الخدمات <span class="fs-xs text-muted">— خدمة في كل سطر</span></label>
+          <textarea class="textarea" id="q-services" rows="5" maxlength="6000"
+                    placeholder="إدارة حسابات التواصل الاجتماعي&#10;تصميم 12 منشوراً شهرياً&#10;إنتاج 4 فيديوهات ريلز">${esc((quote?.services || []).join('\n'))}</textarea>
+        </div>
+      </div>
+
+      <div class="field">
+        <label class="field__label">العرض المالي <span class="req">*</span></label>
+        <div class="table-wrap">
+          <table class="table">
+            <thead><tr><th>الوصف</th><th>الكمية</th><th>سعر الوحدة (د.أ)</th><th>الإجمالي</th><th></th></tr></thead>
+            <tbody id="q-lines">${items.map(lineRow).join('')}</tbody>
+          </table>
+        </div>
+        <button class="btn btn--ghost btn--sm mt-2" id="q-add-line"><i data-lucide="plus"></i> إضافة بند</button>
+      </div>
+
+      <div class="form-grid">
+        <div class="field">
+          <label class="field__label" for="q-discount">الخصم (د.أ)</label>
+          <input class="input ltr" id="q-discount" type="number" min="0" step="0.01"
+                 value="${((quote?.discount || 0) / 100).toFixed(2)}">
+        </div>
+        <div class="field">
+          <label class="field__label" for="q-billing">ملخص العرض <span class="fs-xs text-muted">— اختياري</span></label>
+          <input class="input" id="q-billing" maxlength="300" value="${attr(quote?.billingNote || '')}"
+                 placeholder="600 دينار أردني لمدة 3 شهور">
+        </div>
+      </div>
+
+      <div class="card card--pad-sm" style="background:var(--bg-inset)">
+        <div class="kv"><span class="kv__k">المجموع</span>
+          <span class="kv__v num" id="q-subtotal">0.00 د.أ</span></div>
+        <div class="kv"><span class="kv__k fw-700">الإجمالي</span>
+          <span class="kv__v num fw-700" id="q-total">0.00 د.أ</span></div>
+      </div>
+
+      <div class="field mt-4">
+        <label class="field__label" for="q-terms">الشروط والأحكام <span class="fs-xs text-muted">— شرط في كل سطر</span></label>
+        <textarea class="textarea" id="q-terms" rows="4" maxlength="8000">${esc(
+          (quote?.terms ?? DEFAULT_QUOTE_TERMS).join('\n'))}</textarea>
+      </div>`,
+    footerHTML: `
+      <button class="btn btn--ghost" data-modal-close>إلغاء</button>
+      <button class="btn btn--secondary" id="q-preview"><i data-lucide="eye"></i> معاينة</button>
+      <button class="btn btn--primary" id="q-save"><i data-lucide="check"></i> ${isEdit ? 'حفظ' : 'حفظ العرض'}</button>`,
+    onMount: (api) => {
+      refreshIcons(api.root);
+
+      // Picking a client fills the name; typing a name for someone who is
+      // not a client yet clears the pick, so the two can never disagree.
+      api.$('#q-client').addEventListener('change', (e) => {
+        const client = clients.find((c) => c.id === e.target.value);
+        if (client) api.$('#q-client-name').value = client.name || '';
+      });
+      api.$('#q-client-name').addEventListener('input', (e) => {
+        const picked = clients.find((c) => c.id === api.$('#q-client').value);
+        if (picked && e.target.value.trim() !== picked.name) api.$('#q-client').value = '';
+      });
+
+      const readLines = () => [...api.root.querySelectorAll('[data-line]')].map((tr) => ({
+        description: tr.querySelector('[data-f="description"]').value.trim(),
+        quantity: Number(tr.querySelector('[data-f="quantity"]').value) || 0,
+        unitPrice: toMinor(tr.querySelector('[data-f="unitPrice"]').value)
+      }));
+      const linesOf = (id) => api.$(id).value.split('\n').map((s) => s.trim()).filter(Boolean);
+
+      const recompute = () => {
+        const lines = readLines();
+        let subtotal = 0;
+        [...api.root.querySelectorAll('[data-line]')].forEach((tr, i) => {
+          const total = Math.round(lines[i].quantity * lines[i].unitPrice);
+          tr.querySelector('[data-total]').textContent = formatMinor(total);
+          subtotal += total;
+        });
+        api.$('#q-subtotal').textContent = formatMinor(subtotal);
+        api.$('#q-total').textContent = formatMinor(subtotal - toMinor(api.$('#q-discount').value));
+      };
+
+      // Delegated from the table body, which lives as long as the dialog, so
+      // adding a line never adds a second handler to the lines before it.
+      const body = api.$('#q-lines');
+      body.addEventListener('input', recompute);
+      body.addEventListener('click', (e) => {
+        const button = e.target.closest('[data-rm-line]');
+        if (!button) return;
+        if (body.querySelectorAll('[data-line]').length === 1) {
+          toastError('العرض يحتاج بنداً واحداً على الأقل.');
+          return;
+        }
+        button.closest('[data-line]').remove();
+        recompute();
+      });
+      api.$('#q-discount').addEventListener('input', recompute);
+      api.$('#q-add-line').addEventListener('click', () => {
+        body.insertAdjacentHTML('beforeend',
+          lineRow({ description: '', quantity: 1, unitPrice: 0 }, body.querySelectorAll('[data-line]').length));
+        refreshIcons(body);
+        recompute();
+      });
+      recompute();
+
+      const collect = () => {
+        const lines = readLines().map((l) => ({ ...l, total: Math.round(l.quantity * l.unitPrice) }));
+        const subtotal = lines.reduce((sum, l) => sum + l.total, 0);
+        const discount = toMinor(api.$('#q-discount').value);
+        return {
+          quoteId: quote?.id || '',
+          clientId: api.$('#q-client').value,
+          clientName: sanitizeText(api.$('#q-client-name').value, 200),
+          issueDate: api.$('#q-issue').value,
+          validUntil: api.$('#q-valid').value,
+          subject: sanitizeText(api.$('#q-subject').value, 300),
+          intro: sanitizeText(api.$('#q-intro').value, 2000),
+          services: linesOf('#q-services'),
+          billingNote: sanitizeText(api.$('#q-billing').value, 300),
+          items: lines,
+          subtotal,
+          discount,
+          total: subtotal - discount,
+          terms: linesOf('#q-terms'),
+          status: quote?.status || 'draft'
+        };
+      };
+
+      const problem = (data) => {
+        if (!data.clientName) return 'اختر العميل أو اكتب اسمه.';
+        if (!data.issueDate) return 'حدد تاريخ العرض.';
+        if (data.validUntil && data.validUntil < data.issueDate) return 'تاريخ انتهاء العرض قبل تاريخه.';
+        if (data.items.some((l) => !l.description)) return 'أدخل وصفاً لكل بند.';
+        if (data.items.some((l) => !(l.quantity > 0))) return 'الكمية يجب أن تكون أكبر من صفر.';
+        if (data.discount > data.subtotal) return 'الخصم أكبر من قيمة العرض.';
+        if (!(data.total > 0)) return 'إجمالي العرض يجب أن يكون أكبر من صفر.';
+        return '';
+      };
+
+      // A look at the paper before it gets a number: printed straight from
+      // the form, marked as a draft.
+      api.$('#q-preview').addEventListener('click', async () => {
+        const data = collect();
+        const issue = problem(data);
+        if (issue) return toastError(issue);
+        await primeCompanyProfile();
+        printSheet(buildQuoteSheet({ ...data, quoteNo: quote?.quoteNo || 'مسودة' }, {
+          client: clients.find((c) => c.id === data.clientId) || null
+        }));
+      });
+
+      api.$('#q-save').addEventListener('click', async () => {
+        const data = collect();
+        const issue = problem(data);
+        if (issue) return toastError(issue);
+
+        const button = api.$('#q-save');
+        setBusy(button, true);
+        try {
+          const result = await callFn('saveQuote', data);
+          toastSuccess(isEdit ? 'تم حفظ عرض السعر.' : `تم إنشاء عرض السعر ${result.quoteNo}.`);
+          api.close();
+          if (!isEdit) {
+            localStorage.setItem(VIEW_KEY, 'quotes');
+            if (!location.hash.includes('tab=quotes')) location.hash = '#/finance?tab=quotes';
+          }
+        } catch (err) { reportError(err, 'save-quote'); }
+        finally { setBusy(button, false); }
+      });
+    }
+  });
 }
 
 /* ------------------------------------------------------------- receipts */
@@ -877,6 +1260,7 @@ async function renderInvoice(container, invoiceId) {
   container.innerHTML = `<div class="page__inner" id="inv-root">
     <div class="skeleton" style="height:320px;border-radius:var(--radius-lg)"></div></div>`;
   const root = $('#inv-root', container);
+  let clientRequest = null;
 
   unsubs.push(onSnapshot(ref('invoices', invoiceId), (snap) => {
     if (!snap.exists()) {
@@ -961,16 +1345,24 @@ async function renderInvoice(container, invoiceId) {
 
     refreshIcons(root);
 
-    const invoiceSheet = () => buildInvoiceSheet(inv, {
-      statusLabel: meta.ar || inv.status,
-      statusTone: meta.badge || 'neutral'
-    });
-    $('#print-invoice')?.addEventListener('click', () => printSheet(invoiceSheet()));
+    // The client's contact person and phone go under "فاتورة إلى", so the
+    // client is read once — only when a sheet is actually wanted.
+    const invoiceSheet = async () => {
+      clientRequest ||= inv.clientId
+        ? getOne('clients', inv.clientId).catch(() => null) : Promise.resolve(null);
+      const [client] = await Promise.all([clientRequest, primeCompanyProfile()]);
+      return buildInvoiceSheet(inv, {
+        statusLabel: meta.ar || inv.status,
+        statusTone: meta.badge || 'neutral',
+        client
+      });
+    };
+    $('#print-invoice')?.addEventListener('click', async () => printSheet(await invoiceSheet()));
     $('#pdf-invoice')?.addEventListener('click', async () => {
       const button = $('#pdf-invoice');
       setBusy(button, true);
       try {
-        await downloadPdf(invoiceSheet(), `luma-invoice-${inv.invoiceNo || inv.id.slice(0, 6)}`);
+        await downloadPdf(await invoiceSheet(), `luma-invoice-${inv.invoiceNo || inv.id.slice(0, 6)}`);
       } finally { setBusy(button, false); }
     });
     $('#add-payment')?.addEventListener('click', () => openPaymentModal(inv));

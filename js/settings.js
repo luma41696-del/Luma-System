@@ -21,6 +21,7 @@ import {
 } from './utils/api.js';
 import { formatDateTime, timeAgo, formatDate } from './utils/format.js';
 import { checkPassword } from './utils/sanitize.js';
+import { COMPANY_DEFAULTS, primeCompanyProfile } from './utils/pdf.js';
 import { FCM_VAPID_KEY, APP_CHECK_SITE_KEY, TIMEZONE } from './firebase-config.js';
 import { t, getLang, setLang } from './utils/i18n.js';
 import { notifyPermission, requestNotifyPermission, permissionLabel } from './utils/browser-notify.js';
@@ -1160,10 +1161,40 @@ async function systemTab(host) {
           مفاتيح التشفير وحسابات الخدمة محفوظة في Google Secret Manager ولا توجد في كود الواجهة.
         </p>
       </div>
+    </div>
+
+    <div class="card mt-4">
+      <div class="card__head">
+        <div class="card__title"><i data-lucide="stamp"></i> بيانات المستندات الرسمية</div>
+      </div>
+      <p class="fs-sm text-muted mb-3">
+        ما يُطبع في رأس الفواتير وعروض الأسعار والعقود وتذييلها. الحقل الفارغ يأخذ القيمة الظاهرة فيه.
+      </p>
+      <div class="form-grid">
+        ${LETTERHEAD_FIELDS.map(([key, label, ltr]) => `
+          <div class="field">
+            <label class="field__label" for="lh-${key}">${esc(label)}</label>
+            <input class="input${ltr ? ' ltr' : ''}" id="lh-${key}" maxlength="200"
+                   placeholder="${attr(COMPANY_DEFAULTS[key] || '')}">
+          </div>`).join('')}
+      </div>
+
+      <div class="field mt-2">
+        <label class="field__label">الموقّعون على عروض الأسعار</label>
+        <div class="fs-xs text-muted" style="margin-bottom:var(--sp-2)">يظهر كل منهم بجانب توقيع العميل أسفل العرض.</div>
+        ${[0, 1, 2].map((i) => `
+          <div class="form-grid" style="margin-bottom:var(--sp-2)">
+            <input class="input" data-sign-role="${i}" maxlength="80" placeholder="${i === 0 ? 'مدير المبيعات' : i === 1 ? 'المدير التنفيذي' : 'الصفة'}">
+            <input class="input" data-sign-name="${i}" maxlength="120" placeholder="الاسم">
+          </div>`).join('')}
+      </div>
+
+      <button class="btn btn--primary" id="lh-save"><i data-lucide="save"></i> حفظ بيانات المستندات</button>
     </div>`;
 
+  let settings = null;
   try {
-    const settings = await getOne('settings', 'app');
+    settings = await getOne('settings', 'app');
     if (settings) {
       $('#sys-name').value = settings.agencyName || 'وكالة لوما';
       $('#sys-quota').value = settings.defaultLeaveQuota ?? 14;
@@ -1188,4 +1219,53 @@ async function systemTab(host) {
     } catch (err) { reportError(err, 'system-settings'); }
     finally { setBusy(button, false); }
   });
+
+  /* letterhead */
+  const letterhead = settings?.letterhead || {};
+  LETTERHEAD_FIELDS.forEach(([key]) => { $(`#lh-${key}`).value = letterhead[key] || ''; });
+  (letterhead.signatories || []).slice(0, 3).forEach((s, i) => {
+    $(`[data-sign-role="${i}"]`).value = s.role || '';
+    $(`[data-sign-name="${i}"]`).value = s.name || '';
+  });
+
+  $('#lh-save').addEventListener('click', async () => {
+    const button = $('#lh-save');
+    const next = Object.fromEntries(LETTERHEAD_FIELDS.map(([key]) =>
+      [key, $(`#lh-${key}`).value.trim().slice(0, 200)]));
+    next.signatories = [0, 1, 2]
+      .map((i) => ({
+        role: $(`[data-sign-role="${i}"]`).value.trim().slice(0, 80),
+        name: $(`[data-sign-name="${i}"]`).value.trim().slice(0, 120)
+      }))
+      .filter((s) => s.role || s.name);
+
+    setBusy(button, true);
+    try {
+      await setDoc(ref('settings', 'app'), {
+        letterhead: next,
+        updatedAt: ts(),
+        updatedBy: session.uid
+      }, { merge: true });
+      await primeCompanyProfile(true);
+      toastSuccess('تم حفظ بيانات المستندات الرسمية.');
+    } catch (err) { reportError(err, 'letterhead'); }
+    finally { setBusy(button, false); }
+  });
 }
+
+/** [key, label, left-to-right] — the letterhead's editable lines, in form order. */
+const LETTERHEAD_FIELDS = [
+  ['agencyName', 'الاسم التجاري'],
+  ['legalName', 'الاسم القانوني للشركة'],
+  ['address', 'العنوان'],
+  ['city', 'المدينة (لمحكمة العقود)'],
+  ['phone', 'الهاتف', true],
+  ['email', 'البريد الإلكتروني', true],
+  ['website', 'الموقع الإلكتروني', true],
+  ['tagline', 'شعار التذييل'],
+  ['representativeName', 'ممثل الشركة في عقود العمل'],
+  ['representativeTitle', 'صفة الممثل'],
+  ['bankName', 'البنك'],
+  ['iban', 'رقم الآيبان (IBAN)', true],
+  ['cliq', 'اسم CliQ', true]
+];

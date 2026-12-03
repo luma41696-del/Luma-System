@@ -258,6 +258,8 @@ select option:disabled {
   cursor: pointer;
 }
 html[dir="ltr"] .select { background-position: right var(--sp-3) center; padding-inline-start: var(--sp-3); padding-inline-end: var(--sp-7); }
+/* Inside a table row, beside .btn--sm: the same height as the buttons. */
+.select--sm { min-height: 32px; height: 32px; padding-block: 0; font-size: var(--fs-sm); }
 
 /* ------------------------------------------------------------- client picker */
 /* A native <select> cannot render an <img> per option, so the client field is

@@ -20,9 +20,14 @@ import {
   getDirectory, addDoc, updateDoc, deleteDoc, callFn, ts
 } from './utils/api.js';
 import {
-  summarize, sortTasks, isOverdue, TASK_STATUSES, clientTasksQuery, watchTasks
+  summarize, sortTasks, isOverdue, isOpen, TASK_STATUSES, WORK_TYPES, clientTasksQuery, watchTasks
 } from './utils/task-model.js';
-import { formatDate, formatDateTime, timeAgo, formatBytes } from './utils/format.js';
+import {
+  formatDate, formatDateTime, timeAgo, formatBytes, toMillis, AR_MONTHS
+} from './utils/format.js';
+import {
+  buildClientReportSheet, primeCompanyProfile, downloadPdf, printSheet
+} from './utils/pdf.js';
 import { sanitizeText, sanitizeMultiline, safeUrl } from './utils/sanitize.js';
 import { uploadFile, pickFiles, paths, deleteFile } from './utils/upload.js';
 import { uploadsEnabled, uploadsDisabledNotice } from './features.js';
@@ -90,6 +95,7 @@ export async function render(container, ctx) {
               ? '<button class="btn btn--secondary" id="edit-client"><i data-lucide="pencil"></i> تعديل</button>' : ''}
             ${can(session.claims, 'tasks.create')
               ? '<button class="btn btn--primary" id="client-task"><i data-lucide="plus"></i> مهمة للعميل</button>' : ''}
+            <button class="btn btn--ghost" id="client-report"><i data-lucide="file-bar-chart"></i> تقرير شهري</button>
             ${can(session.claims, 'clients.delete')
               ? '<button class="btn btn--outline-danger" id="delete-client"><i data-lucide="trash-2"></i> حذف العميل</button>' : ''}
           </div>
@@ -127,6 +133,7 @@ export async function render(container, ctx) {
       (await import('./tasks.js')).openTaskModal({ clientId: client.id });
     });
     $('#delete-client')?.addEventListener('click', () => openDeleteClient(client));
+    $('#client-report')?.addEventListener('click', () => openMonthlyReport(client, tasks, people));
 
     $('#client-tabs').addEventListener('click', (e) => {
       const tab = e.target.closest('[data-tab]');
@@ -868,4 +875,138 @@ function stat(icon, tone, value, label) {
         <div class="stat__label">${esc(label)}</div>
       </div>
     </div>`;
+}
+
+/* --------------------------------------------------------- monthly report */
+
+const AD_PLATFORM_LABELS = {
+  meta: 'Meta', google: 'Google', tiktok: 'TikTok',
+  snapchat: 'Snapchat', linkedin: 'LinkedIn', other: 'أخرى'
+};
+
+/**
+ * The paper a client receives at the end of a month: what was finished for
+ * them, how many designs and videos that came to, what is still under way,
+ * the advertising money that passed through the agency, and a word from the
+ * account manager. Built from the tasks already on this page; nothing is
+ * stored.
+ */
+function openMonthlyReport(client, tasks, people) {
+  const now = new Date();
+  const monthKey = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+  const thisMonth = monthKey(now);
+  // A month is reported once it is over, so early in a month the report
+  // people want is last month's.
+  const initial = now.getDate() <= 10
+    ? monthKey(new Date(now.getFullYear(), now.getMonth() - 1, 1))
+    : thisMonth;
+  const canFinance = can(session.claims, 'finance.view');
+
+  openModal({
+    title: `تقرير شهري — ${esc(client.name || '')}`,
+    size: 'sm',
+    bodyHTML: `
+      <div class="field">
+        <label class="field__label" for="mr-month">الشهر</label>
+        <input class="input ltr" id="mr-month" type="month" value="${initial}" max="${thisMonth}">
+      </div>
+      <div class="kv mb-3"><span class="kv__k">مهام منجزة في الشهر</span>
+        <span class="kv__v num" id="mr-count">—</span></div>
+      ${canFinance ? `
+        <label class="flex items-center gap-2 mb-3" style="cursor:pointer">
+          <input type="checkbox" id="mr-ads" checked>
+          <span>تضمين ميزانيات الإعلانات الممولة</span>
+        </label>` : ''}
+      <div class="field">
+        <label class="field__label" for="mr-notes">ملاحظات وتوصيات</label>
+        <textarea class="textarea" id="mr-notes" rows="4" maxlength="3000"
+                  placeholder="ما الذي نجح هذا الشهر، وما نقترحه للشهر القادم"></textarea>
+      </div>`,
+    footerHTML: `
+      <button class="btn btn--ghost" data-modal-close>إغلاق</button>
+      <button class="btn btn--secondary" id="mr-print"><i data-lucide="printer"></i> طباعة</button>
+      <button class="btn btn--primary" id="mr-pdf"><i data-lucide="file-down"></i> تنزيل PDF</button>`,
+    onMount: (api) => {
+      refreshIcons(api.root);
+
+      const range = () => {
+        const [year, month] = (api.$('#mr-month').value || thisMonth).split('-').map(Number);
+        return {
+          year, month,
+          from: new Date(year, month - 1, 1).getTime(),
+          to: new Date(year, month, 1).getTime()
+        };
+      };
+      const doneIn = ({ from, to }) => tasks
+        .filter((t) => t.status === 'completed')
+        .filter((t) => { const at = toMillis(t.completedAt); return at >= from && at < to; })
+        .sort((a, b) => toMillis(a.completedAt) - toMillis(b.completedAt));
+
+      const count = () => { api.$('#mr-count').textContent = String(doneIn(range()).length); };
+      api.$('#mr-month').addEventListener('input', count);
+      count();
+
+      const build = async () => {
+        const period = range();
+        const key = `${period.year}-${String(period.month).padStart(2, '0')}`;
+        const done = doneIn(period);
+
+        const output = (t) => {
+          if (t.workType === 'design' && t.imageCount) return `${t.imageCount} تصميم`;
+          if (t.workType === 'video' && t.videoCount) return `${t.videoCount} فيديو`;
+          return '';
+        };
+
+        let ads = [];
+        if (canFinance && api.$('#mr-ads')?.checked) {
+          ads = await getMany(query(col('adBudgets'),
+            where('clientId', '==', client.id), where('period', '==', key)))
+            .catch(() => []);
+        }
+        await primeCompanyProfile();
+
+        return buildClientReportSheet({
+          clientName: client.name,
+          contactPerson: client.contactPerson || '',
+          packageName: (client.services || []).map((s) => SERVICES[s] || s).join('، '),
+          monthLabel: `${AR_MONTHS[period.month - 1]} ${period.year}`,
+          completed: done.map((t) => ({
+            title: t.title,
+            typeLabel: WORK_TYPES[t.workType]?.ar || '',
+            output: output(t),
+            doneLabel: formatDate(t.completedAt)
+          })),
+          open: tasks.filter(isOpen)
+            .sort((a, b) => (toMillis(a.dueAt) || Infinity) - (toMillis(b.dueAt) || Infinity))
+            .slice(0, 15)
+            .map((t) => ({ title: t.title, dueLabel: t.dueAt ? formatDate(t.dueAt) : '' })),
+          designs: done.reduce((sum, t) => sum + (t.workType === 'design' ? Number(t.imageCount) || 0 : 0), 0),
+          videos: done.reduce((sum, t) => sum + (t.workType === 'video' ? Number(t.videoCount) || 0 : 0), 0),
+          ads: ads.map((b) => ({
+            platformLabel: AD_PLATFORM_LABELS[b.platform] || b.platform,
+            received: b.received || 0,
+            spent: b.spent || 0
+          })),
+          notes: sanitizeMultiline(api.$('#mr-notes').value, 3000),
+          managerName: people[client.accountManagerId]?.displayName || ''
+        });
+      };
+
+      api.$('#mr-print').addEventListener('click', async () => {
+        const button = api.$('#mr-print');
+        setBusy(button, true);
+        try { printSheet(await build()); }
+        finally { setBusy(button, false); }
+      });
+      api.$('#mr-pdf').addEventListener('click', async () => {
+        const button = api.$('#mr-pdf');
+        setBusy(button, true);
+        try {
+          const { year, month } = range();
+          await downloadPdf(await build(),
+            `luma-report-${String(client.name || client.id).replace(/[\\/:*?"<>|]+/g, '-')}-${year}-${String(month).padStart(2, '0')}`);
+        } finally { setBusy(button, false); }
+      });
+    }
+  });
 }

@@ -27,13 +27,17 @@ import {
 } from './utils/task-model.js';
 import {
   formatDate, formatDateTime, formatDuration, formatMoney, maskTail, timeAgo,
-  AR_MONTHS_SHORT, AR_DAYS_SHORT, weekdayIndex, toMillis
+  AR_MONTHS_SHORT, AR_DAYS_SHORT, weekdayIndex, toMillis, toDateInput
 } from './utils/format.js';
 import { watchAllPresence, breakHistory, WORK_STATES } from './utils/presence.js';
 import { barChart, lineChart, doughnutChart, destroyAllCharts } from './utils/charts.js';
 import { uploadFile, compressImage, pickFiles, paths, deleteFile } from './utils/upload.js';
 import { uploadsEnabled } from './features.js';
 import { sanitizeText, isValidEmail, isValidPhone, isValidIBAN, isValidCliq } from './utils/sanitize.js';
+import {
+  buildEmploymentContractSheet, primeCompanyProfile, downloadPdf, printSheet
+} from './utils/pdf.js';
+import { dinarsInWords } from './utils/arabic-words.js';
 
 export async function render(container, ctx) {
   const uid = ctx.params.id || session.uid;
@@ -164,6 +168,7 @@ export async function render(container, ctx) {
     });
 
     $('#edit-profile')?.addEventListener('click', () => openProfileEditor(profile, isSelf));
+    $('#employment-contract')?.addEventListener('click', () => openEmploymentContract(profile));
     paintPresence();
   }
 
@@ -211,6 +216,8 @@ function headerHTML(profile, state, isSelf) {
 
         <div class="flex-col gap-2" style="min-width:180px">
           ${canEdit ? '<button class="btn btn--secondary" id="edit-profile"><i data-lucide="pencil"></i> تعديل البيانات</button>' : ''}
+          ${!isSelf && can(session.claims, 'employees.edit')
+            ? '<button class="btn btn--ghost" id="employment-contract"><i data-lucide="file-signature"></i> عقد عمل</button>' : ''}
           ${!isSelf ? `<a class="btn btn--ghost" href="#/chat?dm=${attr(profile.id)}">
             <i data-lucide="message-circle"></i> مراسلة</a>` : ''}
         </div>
@@ -229,6 +236,127 @@ function headerHTML(profile, state, isSelf) {
           <span class="kv__v num">${(profile.leave?.remaining ?? 0)} / ${(profile.leave?.annualQuota ?? 14)} يوم</span></div>
       </div>
     </div>`;
+}
+
+/* ----------------------------------------------------- employment contract */
+
+/**
+ * Fill the company's employment contract for this person and print it.
+ *
+ * Nothing typed here is saved. A contract carries a national ID number,
+ * birthplace and date of birth, none of which the system otherwise needs, so
+ * they go onto the paper and nowhere else; the signed copy is the record.
+ * What the system already knows — name, job, salary, start date, leave and
+ * hours — is filled in to begin with.
+ */
+async function openEmploymentContract(profile) {
+  const [settings, salary] = await Promise.all([
+    getOne('settings', 'app').catch(() => null),
+    can(session.claims, 'employees.viewSalary')
+      ? getOne('users', profile.id, 'private', 'salary').catch(() => null)
+      : Promise.resolve(null),
+    primeCompanyProfile()
+  ]);
+
+  const jobTitle = (profile.roles || []).map((r) => JOB_ROLES[r]?.ar || r).join(' / ');
+  const amount = salary?.amount ? String(salary.amount) : '';
+  const leaveDays = profile.leave?.annualQuota ?? settings?.defaultLeaveQuota ?? 14;
+  const hours = settings?.workdayHours ?? 8;
+
+  const field = (id, label, value = '', { type = 'text', ltr = false, placeholder = '', full = false } = {}) => `
+    <div class="field${full ? ' field--full' : ''}">
+      <label class="field__label" for="ec-${id}">${esc(label)}</label>
+      <input class="input${ltr ? ' ltr' : ''}" id="ec-${id}" type="${type}" maxlength="160"
+             value="${attr(value)}" placeholder="${attr(placeholder)}">
+    </div>`;
+
+  openModal({
+    title: `عقد عمل — ${esc(profile.displayName || '')}`,
+    size: 'lg',
+    bodyHTML: `
+      <div class="security-note mb-4">
+        <i data-lucide="shield-check"></i>
+        <div>لا يُحفظ شيء مما يُكتب هنا في النظام — الرقم الوطني وتاريخ الميلاد يُطبعان على العقد فقط.
+          الحقل الفارغ يُطبع سطراً منقّطاً يُعبّأ باليد.</div>
+      </div>
+
+      <div class="fw-700 mb-3">الطرف الثاني</div>
+      <div class="form-grid">
+        ${field('name', 'الاسم الكامل', profile.displayName || '')}
+        ${field('nationality', 'الجنسية', 'الأردنية')}
+        ${field('nid', 'الرقم الوطني', '', { ltr: true })}
+        ${field('birthplace', 'مكان الولادة')}
+        ${field('birthdate', 'تاريخ الميلاد', profile.birthday || '', { type: 'date' })}
+        ${field('job', 'المسمى الوظيفي', jobTitle)}
+      </div>
+
+      <div class="fw-700 mb-3 mt-4">شروط العمل</div>
+      <div class="form-grid">
+        ${field('salary', 'الراتب الشهري (د.أ)', amount, { type: 'number', ltr: true })}
+        ${field('salary-words', 'الراتب كتابةً', amount ? dinarsInWords(amount) : '')}
+        ${field('start', 'تاريخ المباشرة', profile.joinDate || '', { type: 'date' })}
+        ${field('date', 'تاريخ تحرير العقد', toDateInput(new Date()), { type: 'date' })}
+        <div class="field">
+          <label class="field__label" for="ec-probation">فترة التجربة</label>
+          <select class="select" id="ec-probation">
+            <option value="1">شهر</option>
+            <option value="2">شهران</option>
+            <option value="3" selected>ثلاثة أشهر</option>
+            <option value="6">ستة أشهر</option>
+          </select>
+        </div>
+        ${field('leave', 'الإجازة السنوية (يوم)', String(leaveDays), { type: 'number', ltr: true })}
+        ${field('from', 'بداية الدوام', 'التاسعة صباحاً')}
+        ${field('to', 'نهاية الدوام', 'السادسة مساءً')}
+        ${field('hours', 'ساعات العمل اليومية', String(hours), { type: 'number', ltr: true })}
+      </div>`,
+    footerHTML: `
+      <button class="btn btn--ghost" data-modal-close>إغلاق</button>
+      <button class="btn btn--secondary" id="ec-print"><i data-lucide="printer"></i> طباعة</button>
+      <button class="btn btn--primary" id="ec-pdf"><i data-lucide="file-down"></i> تنزيل PDF</button>`,
+    onMount: (api) => {
+      refreshIcons(api.root);
+
+      // The amount in words follows the figure until someone writes the words
+      // themselves; after that their wording is kept.
+      let wordsTouched = false;
+      api.$('#ec-salary-words').addEventListener('input', () => { wordsTouched = true; });
+      api.$('#ec-salary').addEventListener('input', (e) => {
+        if (wordsTouched) return;
+        const value = Number(e.target.value);
+        api.$('#ec-salary-words').value = value > 0 ? dinarsInWords(value) : '';
+      });
+
+      const value = (id) => api.$(`#ec-${id}`).value.trim();
+      const data = () => ({
+        employeeName: value('name'),
+        nationality: value('nationality'),
+        nationalId: value('nid'),
+        birthPlace: value('birthplace'),
+        birthDate: value('birthdate'),
+        jobTitle: value('job'),
+        salary: value('salary') ? Number(value('salary')).toLocaleString('en-US', { maximumFractionDigits: 3 }) : '',
+        salaryWords: value('salary-words'),
+        startDate: value('start'),
+        contractDate: value('date') || new Date(),
+        probationMonths: Number(value('probation')) || 3,
+        annualLeaveDays: Number(value('leave')) || 14,
+        workStart: value('from'),
+        workEnd: value('to'),
+        dailyHours: Number(value('hours')) || 8
+      });
+
+      api.$('#ec-print').addEventListener('click', () => printSheet(buildEmploymentContractSheet(data())));
+      api.$('#ec-pdf').addEventListener('click', async () => {
+        const button = api.$('#ec-pdf');
+        setBusy(button, true);
+        try {
+          await downloadPdf(buildEmploymentContractSheet(data()),
+            `luma-employment-contract-${profile.username || profile.id.slice(0, 6)}`);
+        } finally { setBusy(button, false); }
+      });
+    }
+  });
 }
 
 /* ---------------------------------------------------------------- overview */
