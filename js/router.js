@@ -50,6 +50,12 @@ const ROUTES = [
 let container = null;
 let cleanup = null;
 let currentPath = '';
+/**
+ * Bumped on every navigation. A render is stale once this has moved on — even
+ * if the user came back to the same path meanwhile (#/ → #/team → #/), which
+ * starts a second render of that page while the first is still running.
+ */
+let navSeq = 0;
 const changeListeners = new Set();
 
 export function onRouteChange(cb) {
@@ -127,6 +133,7 @@ function loading() {
 }
 
 async function resolve() {
+  const nav = ++navSeq;
   const { path, query } = parseHash();
   const found = match(path);
 
@@ -151,7 +158,7 @@ async function resolve() {
 
   try {
     const mod = await route.module();
-    if (currentPath !== path) return;              // user navigated away meanwhile
+    if (nav !== navSeq) return;                    // user navigated away meanwhile
     const result = await mod.render(container, { params, query, route, path });
     const teardown = typeof result === 'function' ? result : null;
 
@@ -160,7 +167,10 @@ async function resolve() {
     // page's cleanup has already been called (with nothing registered yet), so
     // holding on to it would strand every listener it went on to create — they
     // keep firing against a DOM that no longer exists. Tear down immediately.
-    if (currentPath !== path) {
+    // Compared by navigation, not by path: after a quick round trip back to
+    // the same path, keeping the older render's teardown would let the newer
+    // render overwrite it, and the older listeners would never be stopped.
+    if (nav !== navSeq) {
       try { teardown?.(); } catch (err) { console.error('[luma] cleanup', err); }
       return;
     }
@@ -169,6 +179,9 @@ async function resolve() {
     refreshIcons(container);
   } catch (err) {
     console.error('[luma] route render failed', path, err);
+    // A render that failed after the user left must not paint its error page
+    // over the page they went to.
+    if (nav !== navSeq) return;
     render(container, `
       <div class="page__inner">
         <div class="empty-state error-state">
@@ -192,7 +205,10 @@ function emitChange(route, path, params = {}) {
 export function startRouter(mountPoint) {
   container = mountPoint;
   window.addEventListener('hashchange', resolve);
-  if (!location.hash) location.replace('#/');
+  // replaceState, not location.replace: changing the hash that way fires
+  // hashchange, which rendered the first page twice, the two renders racing
+  // over the same container.
+  if (!location.hash) history.replaceState(history.state, '', '#/');
   return resolve();
 }
 

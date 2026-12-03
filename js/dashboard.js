@@ -24,11 +24,10 @@ import {
   watchAllPresence, presence, onSelfPresence, WORK_STATES,
   confirmStartBreak, confirmEndBreak
 } from './utils/presence.js';
-import { lineChart, doughnutChart, barChart, destroyAllCharts } from './utils/charts.js';
+import { lineChart, doughnutChart, barChart, releaseCharts } from './utils/charts.js';
 
 export async function render(container, ctx) {
   const isManagerView = can(session.claims, 'dashboard.viewCompany');
-  const unsubs = [];
 
   container.innerHTML = `
     <div class="page__inner">
@@ -36,18 +35,58 @@ export async function render(container, ctx) {
       <div id="dash-root"></div>
     </div>`;
   const root = $('#dash-root', container);
+  const announceHost = $('#dash-announce', container);
+  const scope = createScope(root);
+  const teardown = () => scope.dispose();
 
   // Above everything else on purpose: a notice nobody scrolls to is a notice
   // nobody read.
   const { mountAnnouncements } = await import('./announcements.js');
-  unsubs.push(mountAnnouncements($('#dash-announce', container)));
+  if (!scope.live) return teardown;
+  scope.add(mountAnnouncements(announceHost));
 
-  if (isManagerView) await renderManager(root, unsubs);
-  else await renderEmployee(root, unsubs);
+  if (isManagerView) await renderManager(root, scope);
+  else await renderEmployee(root, scope);
 
-  return () => {
-    unsubs.forEach((fn) => { try { fn(); } catch {} });
-    destroyAllCharts();
+  return teardown;
+}
+
+/**
+ * Everything one render of the dashboard owns: listener unsubscribes, timers
+ * and charts.
+ *
+ * The router can only tear a page down with the function render() returns,
+ * so it cannot do so before render() finishes — and the user may have left
+ * by then, or left and come back, which starts a second render into the same
+ * container and detaches this one's root. Until the teardown arrives, every
+ * callback checks `live` before touching the page, and every element is
+ * looked up inside `root` rather than the document, so a newer render's
+ * elements are never mistaken for this one's. Anything registered after
+ * dispose() is undone on the spot instead of being left running.
+ */
+function createScope(root) {
+  const cleanups = [];
+  const charts = [];
+  let disposed = false;
+
+  return {
+    get live() { return !disposed && root.isConnected; },
+    add(fn) {
+      if (typeof fn !== 'function') return;
+      if (disposed) { try { fn(); } catch {} return; }
+      cleanups.push(fn);
+    },
+    chart(instance) {
+      if (!instance) return;
+      if (disposed) releaseCharts([instance]);
+      else charts.push(instance);
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      cleanups.splice(0).forEach((fn) => { try { fn(); } catch {} });
+      releaseCharts(charts.splice(0));
+    }
   };
 }
 
@@ -55,7 +94,7 @@ export async function render(container, ctx) {
 /* Employee dashboard                                                         */
 /* ========================================================================== */
 
-async function renderEmployee(root, unsubs) {
+async function renderEmployee(root, scope) {
   const profile = session.profile || {};
   const firstName = (profile.displayName || '').split(' ')[0];
 
@@ -141,28 +180,33 @@ async function renderEmployee(root, unsubs) {
 
   refreshIcons(root);
 
-  $('#add-personal-task').addEventListener('click', async () => {
+  $('#add-personal-task', root).addEventListener('click', async () => {
     const mod = await import('./tasks.js');
     mod.openTaskModal({ personal: true });
   });
 
   /* ------------------------------------------------------ break controls */
-  unsubs.push(onSelfPresence((state) => paintBreakArea(state)));
+  // One timer for the banner, replaced on every repaint rather than piling up.
+  let breakTick = null;
+  scope.add(() => clearInterval(breakTick));
+  scope.add(onSelfPresence((state) => paintBreakArea(state)));
 
   function paintBreakArea(state) {
+    if (!scope.live) return;
+    clearInterval(breakTick);
     const onBreak = state.state === 'break';
-    const host = $('#break-action');
+    const host = $('#break-action', root);
     if (!host) return;
     host.innerHTML = onBreak
       ? `<button class="btn btn--success" id="break-toggle"><i data-lucide="play"></i> إنهاء الاستراحة</button>`
       : `<button class="btn btn--secondary" id="break-toggle"><i data-lucide="coffee"></i> بدء استراحة</button>`;
     refreshIcons(host);
-    $('#break-toggle').addEventListener('click', async () => {
+    $('#break-toggle', host).addEventListener('click', async () => {
       try { onBreak ? await confirmEndBreak() : await confirmStartBreak(); }
       catch (err) { reportError(err, 'break'); }
     });
 
-    const banner = $('#break-banner');
+    const banner = $('#break-banner', root);
     if (onBreak && state.breakStartedAt) {
       banner.innerHTML = `
         <div class="break-banner mb-4">
@@ -174,32 +218,33 @@ async function renderEmployee(root, unsubs) {
           <div class="break-banner__timer num" id="banner-timer">00:00:00</div>
         </div>`;
       refreshIcons(banner);
-      const tick = setInterval(() => {
-        const node = $('#banner-timer');
-        if (!node) { clearInterval(tick); return; }
+      const node = $('#banner-timer', banner);
+      breakTick = setInterval(() => {
+        if (!scope.live) { clearInterval(breakTick); return; }
         const ms = Date.now() - state.breakStartedAt;
         const h = String(Math.floor(ms / 3600000)).padStart(2, '0');
         const m = String(Math.floor((ms % 3600000) / 60000)).padStart(2, '0');
         const s = String(Math.floor((ms % 60000) / 1000)).padStart(2, '0');
         node.textContent = `${h}:${m}:${s}`;
       }, 1000);
-      unsubs.push(() => clearInterval(tick));
     } else {
       banner.innerHTML = '';
     }
   }
 
   /* ------------------------------------------------------------- tasks */
-  unsubs.push(watchTasks(myTasksQuery(session.uid), (tasks) => {
+  scope.add(watchTasks(myTasksQuery(session.uid), (tasks) => {
+    if (!scope.live) return;
+    const $r = (sel) => $(sel, root);
     const stats = summarize(tasks, { uid: session.uid });
 
-    $('#emp-stats').innerHTML = [
+    $r('#emp-stats').innerHTML = [
       statCard('check-circle-2', 'success', stats.completedToday, 'أُنجزت اليوم'),
       statCard('calendar-check', 'brand', stats.completedWeek, 'أُنجزت هذا الأسبوع'),
       statCard('list-todo', 'info', stats.open, 'مهام متبقية'),
       statCard('alert-triangle', 'danger', stats.overdue, 'مهام متأخرة')
     ].join('');
-    refreshIcons($('#emp-stats'));
+    refreshIcons($r('#emp-stats'));
 
     // Today's tasks: due today, overdue, or simply open with no due date set
     // at all — an undated task is still active work, and without this it fell
@@ -208,45 +253,47 @@ async function renderEmployee(root, unsubs) {
     const openNoDate = (t) => !t.dueAt && t.status !== 'completed' && t.status !== 'cancelled';
     const todays = sortTasks(tasks.filter((t) =>
       isDueToday(t) || (isOverdue(t) && t.status !== 'completed') || openNoDate(t)));
-    $('#today-tasks-body').innerHTML = todays.length
+    $r('#today-tasks-body').innerHTML = todays.length
       ? todays.slice(0, 6).map(taskRow).join('')
       : emptyState({ icon: 'coffee', title: 'لا توجد مهام لليوم', text: 'استغل الوقت في التخطيط أو ساعد زميلاً في مهمة.' });
-    refreshIcons($('#today-tasks-body'));
+    refreshIcons($r('#today-tasks-body'));
 
     // Upcoming
     const upcoming = sortTasks(
       tasks.filter((t) => t.status !== 'completed' && t.status !== 'cancelled' &&
         toMillis(t.dueAt) > Date.now()), 'due'
     ).slice(0, 5);
-    $('#upcoming-tasks').innerHTML = upcoming.length
+    $r('#upcoming-tasks').innerHTML = upcoming.length
       ? upcoming.map(taskRow).join('')
       : emptyState({ icon: 'calendar', title: 'لا مهام قادمة', text: 'كل شيء تحت السيطرة.' });
-    refreshIcons($('#upcoming-tasks'));
+    refreshIcons($r('#upcoming-tasks'));
 
     // Productivity chart
     const daily = dailySeries(tasks, 7);
-    lineChart('chart-productivity',
+    scope.chart(lineChart('chart-productivity',
       daily.map((d) => AR_DAYS_SHORT[weekdayIndex(d.date)]),
       [
         { label: 'مكتملة', data: daily.map((d) => d.completed), color: getComputedStyle(document.documentElement).getPropertyValue('--success').trim() },
         { label: 'جديدة', data: daily.map((d) => d.created), color: getComputedStyle(document.documentElement).getPropertyValue('--info').trim(), fill: false }
-      ]);
-    $('#productivity-note').textContent =
+      ]));
+    $r('#productivity-note').textContent =
       `نسبة الإنجاز ${stats.completionRate}% · متوسط الإنهاء ${formatDuration(stats.avgCompletionMs)}`;
 
     // Mini calendar
-    renderMiniCalendar($('#mini-calendar'), tasks);
+    renderMiniCalendar($r('#mini-calendar'), tasks);
 
     // Activity
-    $('#my-activity').innerHTML = buildActivity(tasks);
-    refreshIcons($('#my-activity'));
+    $r('#my-activity').innerHTML = buildActivity(tasks);
+    refreshIcons($r('#my-activity'));
   }, (err) => {
-    $('#emp-stats').innerHTML = `<div class="card">${esc(err.message)}</div>`;
+    if (!scope.live) return;
+    $('#emp-stats', root).innerHTML = `<div class="card">${esc(err.message)}</div>`;
   }));
 
   /* ----------------------------------------------------- notifications */
   const paintNotifs = (items) => {
-    const node = $('#latest-notifications');
+    if (!scope.live) return;
+    const node = $('#latest-notifications', root);
     if (!node) return;
     node.innerHTML = items.length
       ? items.slice(0, 5).map((n) => `
@@ -263,19 +310,19 @@ async function renderEmployee(root, unsubs) {
   };
   const notifHandler = (e) => paintNotifs(e.detail);
   window.addEventListener('luma:notifications', notifHandler);
-  unsubs.push(() => window.removeEventListener('luma:notifications', notifHandler));
+  scope.add(() => window.removeEventListener('luma:notifications', notifHandler));
   getMany(query(col('notifications'), where('userId', '==', session.uid),
     orderBy('createdAt', 'desc'), limit(5))).then(paintNotifs).catch(() => paintNotifs([]));
 
   /* ------------------------------------------------------------- team */
-  renderTeamNow($('#team-now'), unsubs);
+  renderTeamNow($('#team-now', root), scope);
 }
 
 /* ========================================================================== */
 /* Manager dashboard                                                          */
 /* ========================================================================== */
 
-async function renderManager(root, unsubs) {
+async function renderManager(root, scope) {
   const profile = session.profile || {};
 
   root.innerHTML = `
@@ -357,33 +404,36 @@ async function renderManager(root, unsubs) {
 
   refreshIcons(root);
 
-  $('#new-task-btn').addEventListener('click', async () => {
+  $('#new-task-btn', root).addEventListener('click', async () => {
     (await import('./tasks.js')).openTaskModal();
   });
 
   const directory = await getDirectory().catch(() => []);
+  if (!scope.live) return;
   const people = Object.fromEntries(directory.map((u) => [u.id, u]));
+  const $r = (sel) => $(sel, root);
 
   /* ------------------------------------------------------------ tasks */
-  unsubs.push(watchTasks(allTasksQuery(), (tasks) => {
+  scope.add(watchTasks(allTasksQuery(), (tasks) => {
+    if (!scope.live) return;
     const live = tasks.filter((t) => !t.deleted);
     const stats = summarize(live);
 
-    $('#mgr-stats').innerHTML = [
+    $r('#mgr-stats').innerHTML = [
       statCard('layers', 'brand', stats.total, 'إجمالي المهام'),
       statCard('check-circle-2', 'success', stats.completed, 'مهام مكتملة'),
       statCard('list-todo', 'info', stats.open, 'مهام متبقية'),
       statCard('alert-triangle', 'danger', stats.overdue, 'مهام متأخرة')
     ].join('');
 
-    $('#mgr-stats-2').innerHTML = [
+    $r('#mgr-stats-2').innerHTML = [
       statCard('loader', 'warning', stats.inProgress, 'قيد التنفيذ'),
       statCard('eye', 'purple', stats.review, 'قيد المراجعة'),
       statCard('calendar-clock', 'info', stats.dueToday, 'مستحقة اليوم'),
       statCard('percent', 'success', `${stats.completionRate}%`, 'نسبة الإنجاز')
     ].join('');
-    refreshIcons($('#mgr-stats'));
-    refreshIcons($('#mgr-stats-2'));
+    refreshIcons($r('#mgr-stats'));
+    refreshIcons($r('#mgr-stats-2'));
 
     /* workload per employee */
     const rows = Object.entries(stats.byAssignee)
@@ -392,7 +442,7 @@ async function renderManager(root, unsubs) {
       .sort((a, b) => b.open - a.open)
       .slice(0, 8);
 
-    $('#workload').innerHTML = rows.length ? rows.map((r) => {
+    $r('#workload').innerHTML = rows.length ? rows.map((r) => {
       const rate = r.total ? Math.round((r.completed / r.total) * 100) : 0;
       return `
         <a class="list-row" href="#/employees/${attr(r.uid)}">
@@ -411,30 +461,30 @@ async function renderManager(root, unsubs) {
           </div>
         </a>`;
     }).join('') : emptyState({ icon: 'users', title: 'لا توجد مهام مُسندة بعد' });
-    refreshIcons($('#workload'));
+    refreshIcons($r('#workload'));
 
     /* company trend */
     const daily = dailySeries(live, 14);
-    lineChart('chart-company',
+    scope.chart(lineChart('chart-company',
       daily.map((d) => `${d.date.getDate()}`),
       [
         { label: 'مكتملة', data: daily.map((d) => d.completed), color: getComputedStyle(document.documentElement).getPropertyValue('--success').trim() },
         { label: 'جديدة', data: daily.map((d) => d.created), color: getComputedStyle(document.documentElement).getPropertyValue('--info').trim(), fill: false }
-      ]);
+      ]));
 
     /* status doughnut */
     const statusKeys = Object.keys(TASK_STATUSES).filter((k) => stats.byStatus[k] > 0);
-    doughnutChart('chart-status',
+    scope.chart(doughnutChart('chart-status',
       statusKeys.map((k) => TASK_STATUSES[k].ar),
       statusKeys.map((k) => stats.byStatus[k]),
-      statusKeys.map((k) => cssColor(TASK_STATUSES[k].color)));
+      statusKeys.map((k) => cssColor(TASK_STATUSES[k].color))));
 
     /* client progress */
     const clientRows = Object.entries(stats.byClient)
       .map(([id, v]) => ({ id, ...v }))
       .sort((a, b) => b.total - a.total)
       .slice(0, 6);
-    $('#client-progress').innerHTML = clientRows.length ? clientRows.map((c) => {
+    $r('#client-progress').innerHTML = clientRows.length ? clientRows.map((c) => {
       const rate = c.total ? Math.round((c.completed / c.total) * 100) : 0;
       return `
         <a class="list-row" href="#/clients/${attr(c.id)}">
@@ -451,16 +501,17 @@ async function renderManager(root, unsubs) {
     }).join('') : emptyState({ icon: 'briefcase', title: 'لا مهام مرتبطة بعملاء' });
 
     /* activity feed */
-    $('#team-activity').innerHTML = buildActivity(live, people);
-    refreshIcons($('#team-activity'));
+    $r('#team-activity').innerHTML = buildActivity(live, people);
+    refreshIcons($r('#team-activity'));
   }));
 
   /* --------------------------------------------------------- requests */
-  unsubs.push(onSnapshot(
+  scope.add(onSnapshot(
     query(col('requests'), where('status', '==', 'submitted'), orderBy('createdAt', 'desc'), limit(6)),
     async (snap) => {
+      if (!scope.live) return;
       const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      const node = $('#pending-requests');
+      const node = $r('#pending-requests');
       if (!node) return;
       if (!items.length) {
         node.innerHTML = emptyState({ icon: 'check-circle-2', title: 'لا طلبات معلّقة', text: 'كل الطلبات تمت معالجتها.' });
@@ -468,6 +519,7 @@ async function renderManager(root, unsubs) {
         return;
       }
       const owners = await getUsers(items.map((r) => r.employeeId));
+      if (!scope.live) return;
       const byId = Object.fromEntries(owners.map((u) => [u.id, u]));
       const TYPES = { leave: 'إجازة', departure: 'مغادرة', advance: 'سلفة', sick: 'إجازة مرضية' };
       node.innerHTML = items.map((r) => `
@@ -485,7 +537,7 @@ async function renderManager(root, unsubs) {
   ));
 
   /* --------------------------------------------------------- presence */
-  renderTeamNow($('#team-now'), unsubs, { summaryHost: $('#presence-summary'), directory });
+  renderTeamNow($r('#team-now'), scope, { summaryHost: $r('#presence-summary'), directory });
 }
 
 /* ========================================================================== */
@@ -557,12 +609,14 @@ function buildActivity(tasks, people = null) {
     </div>`).join('')}</div>`;
 }
 
-function renderTeamNow(host, unsubs, { summaryHost = null, directory = null } = {}) {
+function renderTeamNow(host, scope, { summaryHost = null, directory = null } = {}) {
   if (!host) return;
   let people = directory;
 
   const paint = async (statuses) => {
+    if (!scope.live) return;
     if (!people) people = await getDirectory().catch(() => []);
+    if (!scope.live) return;
     const active = people.filter((u) => u.status !== 'disabled');
 
     if (summaryHost) {
@@ -606,7 +660,7 @@ function renderTeamNow(host, unsubs, { summaryHost = null, directory = null } = 
     refreshIcons(host);
   };
 
-  unsubs.push(watchAllPresence(paint));
+  scope.add(watchAllPresence(paint));
 }
 
 function miniStat(label, value, color) {

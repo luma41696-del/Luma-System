@@ -9,7 +9,7 @@
  * break accounting, since it can be changed by the employee.
  */
 
-import { rtdb, db } from '../firebase-config.js';
+import { rtdb, db, auth } from '../firebase-config.js';
 import {
   ref as dbRef, onValue, set, update, onDisconnect, serverTimestamp as rtdbNow, off, get
 } from 'https://www.gstatic.com/firebasejs/12.17.0/firebase-database.js';
@@ -60,20 +60,33 @@ export async function initPresence(uid, profile = {}) {
   const handler = onValue(connectedRef, async (snap) => {
     if (snap.val() === false) return;
 
-    // Registered *before* the online write so the server always has it.
-    await onDisconnect(statusRef).update({
-      state: 'offline',
-      lastChanged: rtdbNow()
-    });
+    // The session can end under an open page: disabling an account, changing
+    // its access or resetting its password revokes its refresh token, so the
+    // next token refresh fails and the SDK signs the user out. The socket then
+    // reconnects signed out, and only the owner may write status/{uid}, so
+    // these writes were refused and surfaced as an uncaught PERMISSION_DENIED.
+    // With nobody (or someone else) signed in, there is no presence to publish.
+    if (auth.currentUser?.uid !== uid) return;
 
-    await set(statusRef, {
-      state: openBreakId ? 'break' : 'working',
-      lastChanged: rtdbNow(),
-      breakStartedAt: presence.breakStartedAt || null,
-      todayBreakMs: presence.todayBreakMs || 0,
-      displayName: profile.displayName || '',
-      photoURL: profile.photoURL || ''
-    });
+    try {
+      // Registered *before* the online write so the server always has it.
+      await onDisconnect(statusRef).update({
+        state: 'offline',
+        lastChanged: rtdbNow()
+      });
+
+      await set(statusRef, {
+        state: openBreakId ? 'break' : 'working',
+        lastChanged: rtdbNow(),
+        breakStartedAt: presence.breakStartedAt || null,
+        todayBreakMs: presence.todayBreakMs || 0,
+        displayName: profile.displayName || '',
+        photoURL: profile.photoURL || ''
+      });
+    } catch (err) {
+      // The session can still lapse between the check above and the write.
+      console.warn('[luma] presence', err?.code || err?.message);
+    }
   });
   connectedUnsub = () => off(connectedRef, 'value', handler);
 

@@ -41,12 +41,17 @@ const isLive = (a) => {
  * @returns {Function} unsubscribe
  */
 export function mountAnnouncements(host) {
+  if (!host) return () => {};
   const mayPost = can(session.claims, 'announcements.manage');
   let items = [];
   /** Set when the list cannot be read — see the snapshot error handler. */
   let failure = null;
+  let stopped = false;
 
   const paint = () => {
+    // A snapshot can land after the page that hosts the board was left —
+    // or after it was unmounted. There is nothing to paint into then.
+    if (stopped || !host.isConnected) return;
     const live = items.filter(isLive);
 
     // The board is the announcements, not a container for them: with none to
@@ -148,7 +153,10 @@ export function mountAnnouncements(host) {
   );
 
   paint();
-  return unsub;
+  return () => {
+    stopped = true;
+    unsub();
+  };
 }
 
 /**

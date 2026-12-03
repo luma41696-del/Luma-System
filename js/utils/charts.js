@@ -140,6 +140,24 @@ export function destroyAllCharts() {
   registry.clear();
 }
 
+/**
+ * Destroy the charts one page created, and only those. A page whose render
+ * finished after the user left is torn down late, when the next page may
+ * already have drawn its own charts (even on the same canvas ids, if it is
+ * the same page again). destroyAllCharts() would take those with it; a chart
+ * that makeChart() has since replaced is already destroyed and is skipped.
+ */
+export function releaseCharts(charts) {
+  for (const chart of charts) {
+    for (const [canvasId, live] of registry) {
+      if (live === chart) {
+        live.destroy();
+        registry.delete(canvasId);
+      }
+    }
+  }
+}
+
 /* Re-theme every live chart when the user flips dark/light. */
 window.addEventListener('luma:theme', () => {
   registry.forEach((chart) => {
