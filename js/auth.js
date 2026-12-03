@@ -52,6 +52,38 @@ export function onSession(callback) {
   return () => listeners.delete(callback);
 }
 
+/* --------------------------------------------------------- session lost */
+
+/**
+ * The session can end under an open page without anyone pressing "sign out":
+ * disabling an account, changing its access or resetting its password revokes
+ * its refresh token, so the next token refresh fails and the SDK signs the
+ * user out on its own. Every listener the page holds is then refused.
+ *
+ * Handlers registered here are told when that happens, synchronously inside
+ * the auth callback, so they can stop their listeners before the refusals
+ * arrive. They receive the reason:
+ *   'expired'   — the session ended underneath the page;
+ *   'signedout' — the user signed out on purpose in another tab sharing it.
+ * An intentional signOutUser() in this tab does not call them.
+ */
+const lostHandlers = new Set();
+let signingOut = false;
+const SIGNED_OUT_KEY = 'luma.signedOutAt';
+
+export function onSessionLost(callback) {
+  lostHandlers.add(callback);
+  return () => lostHandlers.delete(callback);
+}
+
+/** Did another tab sharing this session just sign out on purpose? */
+function signedOutElsewhere() {
+  try {
+    const at = Number(localStorage.getItem(SIGNED_OUT_KEY)) || 0;
+    return Date.now() - at < 10000;
+  } catch { return false; }
+}
+
 function emit() {
   listeners.forEach((cb) => {
     try { cb(session); } catch (err) { console.error('[luma] session listener', err); }
@@ -90,13 +122,23 @@ export async function signInWithUsername(username, password, remember = false) {
 }
 
 export async function signOutUser() {
+  // Set before anything else: the auth callback below must see this sign-out
+  // as intentional, and tabs sharing the session must be able to tell it apart
+  // from one that expired (they read the stamp when their own callback fires).
+  signingOut = true;
+  try { localStorage.setItem(SIGNED_OUT_KEY, String(Date.now())); } catch { /* private browsing */ }
   try {
     const { goOffline } = await import('./utils/presence.js');
     await goOffline();
   } catch { /* presence is best-effort */ }
   profileUnsub?.();
   profileUnsub = null;
-  await signOut(auth);
+  try {
+    await signOut(auth);
+  } catch (err) {
+    signingOut = false;
+    throw err;
+  }
 }
 
 /** Ask the backend to email a reset link to the account's recovery address. */
@@ -190,6 +232,10 @@ let readyResolve;
 export const authReady = new Promise((resolve) => { readyResolve = resolve; });
 
 onAuthStateChanged(auth, async (user) => {
+  // Someone was signed in and now no one is, without signOutUser() here.
+  const lost = !user && !!session.user && !signingOut;
+  if (!user) signingOut = false;
+
   session.user = user;
   if (user) {
     await refreshClaims(true);
@@ -200,6 +246,17 @@ onAuthStateChanged(auth, async (user) => {
     session.claims = null;
     session.profile = null;
   }
+
+  // Before emit(): the page is about to be left, and listeners repainting a
+  // signed-out shell would only run into more refusals.
+  if (lost && lostHandlers.size) {
+    const reason = signedOutElsewhere() ? 'signedout' : 'expired';
+    lostHandlers.forEach((cb) => {
+      try { cb(reason); } catch (err) { console.error('[luma] session-lost handler', err); }
+    });
+    return;
+  }
+
   session.ready = true;
   emit();
   readyResolve(session);

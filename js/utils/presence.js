@@ -107,16 +107,27 @@ export async function initPresence(uid, profile = {}) {
 }
 
 export async function goOffline() {
-  if (!currentUid) return;
-  connectedUnsub?.();
-  selfUnsub?.();
-  connectedUnsub = selfUnsub = null;
+  const uid = currentUid;
+  if (!uid) return;
+  detachPresence();
   try {
-    await update(dbRef(rtdb, `status/${currentUid}`), {
+    await update(dbRef(rtdb, `status/${uid}`), {
       state: 'offline',
       lastChanged: rtdbNow()
     });
   } catch { /* offline already */ }
+}
+
+/**
+ * Stop tracking presence without writing anything. For when the session has
+ * already ended: status/{uid} only accepts its owner, so a write would be
+ * refused. The onDisconnect registered while signed in still marks the user
+ * offline once the page goes away and the socket closes.
+ */
+export function detachPresence() {
+  connectedUnsub?.();
+  selfUnsub?.();
+  connectedUnsub = selfUnsub = null;
   currentUid = null;
 }
 

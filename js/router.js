@@ -212,6 +212,18 @@ export function startRouter(mountPoint) {
   return resolve();
 }
 
+/**
+ * Stop routing and tear down the current page — for leaving the app (the
+ * session ended). A page still rendering sees the path change under it and
+ * tears itself down when it finishes.
+ */
+export function stopRouter() {
+  window.removeEventListener('hashchange', resolve);
+  currentPath = null;
+  try { cleanup?.(); } catch (err) { console.error('[luma] cleanup', err); }
+  cleanup = null;
+}
+
 export function currentRoute() {
   return match(parseHash().path)?.route || null;
 }

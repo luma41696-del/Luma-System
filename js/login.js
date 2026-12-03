@@ -64,8 +64,11 @@ if (remembered) {
   $('#password').focus();
 }
 
-if (new URLSearchParams(location.search).has('disabled')) {
+const arrivalParams = new URLSearchParams(location.search);
+if (arrivalParams.has('disabled')) {
   alertBox(t('login.accountDisabled'));
+} else if (arrivalParams.has('expired')) {
+  alertBox(t('login.sessionExpired'));
 }
 
 /* Already signed in? Skip straight through — unless a password change is due. */

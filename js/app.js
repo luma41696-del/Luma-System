@@ -5,9 +5,9 @@
  * search, notifications badge, work-status pill, theme, drawer and the router.
  */
 
-import { session, onSession, requireAuth, signOutUser } from './auth.js';
+import { session, onSession, onSessionLost, requireAuth, signOutUser } from './auth.js';
 import { visibleNavItems, rolesLabel, ROLE_LABELS, can, canAny, isManager } from './permissions.js';
-import { startRouter, onRouteChange, navigate, ROUTES } from './router.js';
+import { startRouter, stopRouter, onRouteChange, navigate, ROUTES } from './router.js';
 import { initReader } from './ai-reader.js';
 import {
   $, $$, esc, attr, el, render, refreshIcons, bootIcons, debounce, avatarHTML
@@ -15,7 +15,7 @@ import {
 import { toast, toastError, toastSuccess, reportError } from './utils/toast.js';
 import { confirmDialog, openModal } from './utils/modal.js';
 import {
-  initPresence, onSelfPresence, setWorkState, confirmStartBreak, confirmEndBreak, presence
+  initPresence, detachPresence, onSelfPresence, setWorkState, confirmStartBreak, confirmEndBreak, presence
 } from './utils/presence.js';
 import { formatStopwatch, formatDuration, timeAgo } from './utils/format.js';
 import { initSound, playNotificationSound, isAway } from './utils/sound.js';
@@ -34,6 +34,30 @@ const pageContainer = $('#page-container');
 
 const teardown = [];
 function track(unsub) { if (typeof unsub === 'function') teardown.push(unsub); }
+/** Run every tracked unsubscribe once; later calls find the list empty. */
+function runTeardown() {
+  teardown.splice(0).forEach((fn) => { try { fn(); } catch {} });
+}
+
+/**
+ * The session ended underneath the page (see onSessionLost in auth.js). Stop
+ * every listener before the refusals come in — shell, routed page, presence —
+ * and hand over to the login page, which says why.
+ */
+let leaving = false;
+function leaveEndedSession(reason) {
+  if (leaving) return;
+  leaving = true;
+  runTeardown();
+  stopRouter();
+  detachPresence();
+
+  const params = new URLSearchParams();
+  if (reason === 'expired') params.set('expired', '1');
+  if (location.hash && location.hash !== '#/') params.set('next', location.hash);
+  const search = params.toString();
+  location.replace(`index.html${search ? `?${search}` : ''}`);
+}
 
 /**
  * The header only grows an edge once something is behind it.
@@ -127,6 +151,8 @@ function wireNavTaps() {
     return;
   }
 
+  onSessionLost(leaveEndedSession);
+
   applyStoredSidebarState();
   wireChrome();
   wireNavTaps();
@@ -146,7 +172,7 @@ function wireNavTaps() {
   await startRouter(pageContainer);
   hideIntro();
 
-  window.addEventListener('beforeunload', () => teardown.forEach((fn) => { try { fn(); } catch {} }));
+  window.addEventListener('beforeunload', runTeardown);
 })().catch((err) => {
   console.error('[luma] bootstrap failed', err);
   hideIntro();
@@ -333,7 +359,7 @@ async function doLogout() {
     icon: 'log-out'
   });
   if (!ok) return;
-  teardown.forEach((fn) => { try { fn(); } catch {} });
+  runTeardown();
   await signOutUser();
   location.replace('index.html');
 }
