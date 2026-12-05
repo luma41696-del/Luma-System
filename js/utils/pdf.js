@@ -566,8 +566,6 @@ export function buildContractSheet(contract, { billingCycleLabel } = {}) {
   return sheet(
     sheetHeader({
       title: 'نطاق الخدمات الشهرية',
-      number: contract.contractNo,
-      numberLabel: 'رقم العقد',
       date: contract.startDate,
       dateLabel: 'التاريخ',
       party: { label: 'الطرف الثاني', name: contract.clientName }
