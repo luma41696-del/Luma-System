@@ -196,6 +196,12 @@ service cloud.firestore {
     function leadPath(leadId) {
       return /databases/$(database)/documents/leads/$(leadId);
     }
+    // A quotation or contract issued from a deal is readable by whoever works
+    // that deal, so the salesperson can export the papers they issued.
+    function onVisibleLead(data) {
+      return active() && data.get('leadId', null) is string
+        && leadVisible(get(leadPath(data.leadId)).data);
+    }
     function validLead(d) {
       return d.name is string && d.name.size() > 0 && d.name.size() <= 120
         && d.stage in ['new', 'pending', 'development', 'proposal', 'closing']
@@ -251,7 +257,10 @@ service cloud.firestore {
               getAfter(/databases/$(database)/documents/clients/$(request.resource.data.clientId))
                 .data.get('leadId', '') == leadId))
         // A lead that became a client stays won.
-        && (resource.data.get('clientId', null) == null || request.resource.data.status == 'won');
+        && (resource.data.get('clientId', null) == null || request.resource.data.status == 'won')
+        // Its quotation and contract are linked by saveQuote and saveContract,
+        // which check that the paper really belongs to this deal.
+        && !touches(['quoteId', 'quoteNo', 'contractId', 'contractNo']);
 
       // Deleting is for mistakes and duplicates. A lead that became a client
       // is part of that client's record and stays.
@@ -501,7 +510,7 @@ service cloud.firestore {
     // invoice's paid total has to stay in step with its receipts. The client
     // may read, and may edit only the descriptive parts of a contract.
     match /contracts/{contractId} {
-      allow read: if active() && can('fv');
+      allow read: if (active() && can('fv')) || onVisibleLead(resource.data);
       allow create: if false;                 // saveContract allocates the number
       allow update: if active() && can('fm')
         && onlyChanged(['notes', 'status', 'attachment', 'updatedAt']);
@@ -516,7 +525,7 @@ service cloud.firestore {
     }
 
     match /quotes/{quoteId} {
-      allow read: if active() && can('fv');
+      allow read: if (active() && can('fv')) || onVisibleLead(resource.data);
       // saveQuote numbers and totals them; setQuoteStatus moves them along.
       allow create, update, delete: if false;
     }

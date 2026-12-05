@@ -603,7 +603,14 @@ function paintQuotes(host, unsubs, clients, canManage) {
 
 /* --------------------------------------------------------- quote modal */
 
-export function openQuoteModal(clients, quote = null, template = null) {
+/**
+ * @param {object} [options]
+ * @param {string} [options.leadId]  the sales deal the quotation is issued from;
+ *   saveQuote links the two and lets the deal's salesperson save it
+ * @param {Function} [options.onSaved]  called with saveQuote's result instead
+ *   of moving to the finance page, and the save button says it exports too
+ */
+export function openQuoteModal(clients, quote = null, template = null, { leadId = '', onSaved = null } = {}) {
   const isEdit = !!quote;
   // What the form starts from: the saved quote when editing, the ready-made
   // offer when one was asked for, otherwise a blank form.
@@ -713,7 +720,9 @@ export function openQuoteModal(clients, quote = null, template = null) {
     footerHTML: `
       <button class="btn btn--ghost" data-modal-close>إلغاء</button>
       <button class="btn btn--secondary" id="q-preview"><i data-lucide="eye"></i> معاينة</button>
-      <button class="btn btn--primary" id="q-save"><i data-lucide="check"></i> ${isEdit ? 'حفظ' : 'حفظ العرض'}</button>`,
+      <button class="btn btn--primary" id="q-save">${onSaved
+        ? '<i data-lucide="file-down"></i> حفظ وتصدير'
+        : `<i data-lucide="check"></i> ${isEdit ? 'حفظ' : 'حفظ العرض'}`}</button>`,
     onMount: (api) => {
       refreshIcons(api.root);
 
@@ -789,7 +798,8 @@ export function openQuoteModal(clients, quote = null, template = null) {
           discount,
           total: subtotal - discount,
           terms: linesOf('#q-terms'),
-          status: quote?.status || 'draft'
+          status: quote?.status || 'draft',
+          ...(leadId ? { leadId } : {})
         };
       };
 
@@ -827,6 +837,10 @@ export function openQuoteModal(clients, quote = null, template = null) {
           const result = await callFn('saveQuote', data);
           toastSuccess(isEdit ? 'تم حفظ عرض السعر.' : `تم إنشاء عرض السعر ${result.quoteNo}.`);
           api.close();
+          if (onSaved) {
+            await onSaved(result);
+            return;
+          }
           // From the documents page the new paper simply appears in its list.
           if (!isEdit && !location.hash.startsWith('#/documents')) {
             localStorage.setItem(VIEW_KEY, 'quotes');
@@ -1725,65 +1739,104 @@ export function openInvoiceModal(clients, contract = null) {
 
 /* ------------------------------------------------------ contract modal */
 
-export function openContractModal(clients, contract = null) {
+/**
+ * A contract drafted from a quotation. The quotation counts its lines in
+ * months (its duration column reads "3 شهور"), so the package runs that many
+ * months from today and costs the quotation's total spread over them, billed
+ * monthly: 3 × 600.00 د.أ quoted becomes 600.00 د.أ a month for three months.
+ * Every value can still be changed in the dialog before it is saved.
+ */
+export function contractSeedFromQuote(quote, { clientId = '' } = {}) {
+  const items = quote.items || [];
+  const months = Math.max(1, Math.round(Math.max(1, ...items.map((i) => Number(i.quantity) || 1))));
+  const start = new Date();
+  const end = new Date(start.getFullYear(), start.getMonth() + months, start.getDate() - 1);
+  return {
+    clientId,
+    title: ((items.length === 1 ? items[0].description : quote.subject) || 'باقة الخدمات').slice(0, 200),
+    value: Math.round((quote.total || 0) / months),
+    billingCycle: 'monthly',
+    startDate: toDateInput(start),
+    endDate: toDateInput(end),
+    // saveContract holds a package to 30 services of up to 120 characters.
+    services: (quote.services || []).slice(0, 30).map((s) => s.slice(0, 120)),
+    notes: `بناءً على عرض السعر ${quote.quoteNo || ''}`.trim()
+  };
+}
+
+/**
+ * @param {object} [options]
+ * @param {object} [options.seed]  a new contract's starting values, e.g. drafted
+ *   from a quotation by contractSeedFromQuote
+ * @param {string} [options.quoteId]  the quotation it is built on, and
+ * @param {string} [options.leadId]  the won deal both belong to; saveContract
+ *   links the three, and the client is then fixed to the deal's
+ * @param {Function} [options.onSaved]  called with saveContract's result
+ */
+export function openContractModal(clients, contract = null, {
+  seed = null, quoteId = '', leadId = '', onSaved = null
+} = {}) {
   const isEdit = !!contract;
+  const form = contract || seed;
+  const fromDeal = !isEdit && !!leadId;
   openModal({
-    title: isEdit ? 'تعديل العقد' : 'عقد جديد',
+    title: isEdit ? 'تعديل العقد' : fromDeal ? 'عقد من عرض السعر' : 'عقد جديد',
     size: 'lg',
     bodyHTML: `
       <div class="form-grid">
         <div class="field">
           <label class="field__label" for="c-client">العميل <span class="req">*</span></label>
-          <select class="select" id="c-client" ${isEdit ? 'disabled' : ''}>
+          <select class="select" id="c-client" ${isEdit || fromDeal ? 'disabled' : ''}>
             <option value="">— اختر العميل —</option>
             ${clients.map((c) => `<option value="${attr(c.id)}"
-              ${contract?.clientId === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+              ${form?.clientId === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
           </select>
         </div>
         <div class="field">
           <label class="field__label" for="c-title">اسم الباقة <span class="req">*</span></label>
-          <input class="input" id="c-title" maxlength="200" value="${attr(contract?.title || '')}"
+          <input class="input" id="c-title" maxlength="200" value="${attr(form?.title || '')}"
                  placeholder="باقة إدارة السوشيال ميديا">
         </div>
         <div class="field">
           <label class="field__label" for="c-value">قيمة الباقة (د.أ) <span class="req">*</span></label>
           <input class="input ltr" id="c-value" type="number" min="1" step="0.01"
-                 value="${contract ? (contract.value / 100).toFixed(2) : ''}">
+                 value="${form?.value ? (form.value / 100).toFixed(2) : ''}">
         </div>
         <div class="field">
           <label class="field__label" for="c-cycle">دورة الدفع <span class="req">*</span></label>
           <select class="select" id="c-cycle">
             ${Object.entries(BILLING_CYCLES).map(([k, v]) => `<option value="${k}"
-              ${contract?.billingCycle === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}
+              ${form?.billingCycle === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}
           </select>
         </div>
         <div class="field">
           <label class="field__label" for="c-start">تاريخ البداية <span class="req">*</span></label>
           <input class="input" id="c-start" type="date"
-                 value="${attr(contract?.startDate || toDateInput(new Date()))}">
+                 value="${attr(form?.startDate || toDateInput(new Date()))}">
         </div>
         <div class="field">
           <label class="field__label" for="c-end">تاريخ النهاية <span class="req">*</span></label>
-          <input class="input" id="c-end" type="date" value="${attr(contract?.endDate || '')}">
+          <input class="input" id="c-end" type="date" value="${attr(form?.endDate || '')}">
         </div>
         <div class="field field--full">
           <label class="field__label" for="c-services">الخدمات المشمولة</label>
-          <input class="input" id="c-services" maxlength="600"
-                 value="${attr((contract?.services || []).join('، '))}"
+          <input class="input" id="c-services" maxlength="4000"
+                 value="${attr((form?.services || []).join('، '))}"
                  placeholder="تصميم، إدارة حسابات، تصوير — افصل بينها بفاصلة">
         </div>
         <div class="field field--full">
           <label class="field__label" for="c-notes">ملاحظات</label>
-          <textarea class="textarea" id="c-notes" rows="2" maxlength="2000">${esc(contract?.notes || '')}</textarea>
+          <textarea class="textarea" id="c-notes" rows="2" maxlength="2000">${esc(form?.notes || '')}</textarea>
         </div>
       </div>`,
     footerHTML: `
       <button class="btn btn--ghost" data-modal-close>إلغاء</button>
-      <button class="btn btn--primary" id="c-save"><i data-lucide="check"></i> ${isEdit ? 'حفظ' : 'إنشاء العقد'}</button>`,
+      <button class="btn btn--primary" id="c-save">${onSaved ? '<i data-lucide="file-down"></i> إنشاء العقد وتصديره'
+        : `<i data-lucide="check"></i> ${isEdit ? 'حفظ' : 'إنشاء العقد'}`}</button>`,
     onMount: (api) => {
       refreshIcons(api.root);
       api.$('#c-save').addEventListener('click', async () => {
-        const clientId = isEdit ? contract.clientId : api.$('#c-client').value;
+        const clientId = isEdit ? contract.clientId : fromDeal ? seed.clientId : api.$('#c-client').value;
         const title = sanitizeText(api.$('#c-title').value, 200);
         const value = toMinor(api.$('#c-value').value);
         const startDate = api.$('#c-start').value;
@@ -1805,10 +1858,12 @@ export function openContractModal(clients, contract = null) {
             clientId, title, value, startDate, endDate,
             billingCycle: api.$('#c-cycle').value,
             services: api.$('#c-services').value.split(/[،,]/).map((s) => s.trim()).filter(Boolean),
-            notes: sanitizeText(api.$('#c-notes').value, 2000)
+            notes: sanitizeText(api.$('#c-notes').value, 2000),
+            ...(fromDeal ? { quoteId, leadId } : {})
           });
           toastSuccess(isEdit ? 'تم حفظ العقد.' : `تم إنشاء العقد ${result.contractNo}.`);
           api.close();
+          if (onSaved) await onSaved(result);
         } catch (err) { reportError(err, 'save-contract'); }
         finally { setBusy(button, false); }
       });

@@ -22,10 +22,10 @@ import { can, canAny } from './permissions.js';
 import {
   $, $$, esc, attr, refreshIcons, render as mount, emptyState, debounce, setBusy, avatarHTML, on
 } from './utils/dom.js';
-import { toastSuccess, toastError, reportError } from './utils/toast.js';
+import { toastSuccess, toastError, toastInfo, reportError } from './utils/toast.js';
 import { openModal, confirmDialog } from './utils/modal.js';
 import {
-  col, ref, query, where, orderBy, limit, onSnapshot, getMany, getDirectory, ts, batch, newRef
+  col, ref, query, where, orderBy, limit, onSnapshot, getMany, getOne, getDirectory, ts, batch, newRef
 } from './utils/api.js';
 import {
   formatDate, formatDateTime, timeAgo, toMillis, formatMinor, toMinor, dayKey, startOfMonth
@@ -535,7 +535,12 @@ export async function openLeadModal(lead = null, { stage = 'new' } = {}) {
  * in one batch, each pointing at the other, and the rules accept either write
  * only when the other one agrees — so the link can never be half-made.
  */
-export async function openConvertModal(lead) {
+/**
+ * @param {object} [options]
+ * @param {Function} [options.onDone]  called with the new client's id instead
+ *   of opening the client's file, for a flow that carries on from here
+ */
+export async function openConvertModal(lead, { onDone = null } = {}) {
   if (!canConvert()) return toastError('تحويل العميل المحتمل إلى عميل يحتاج صلاحية «إضافة عملاء».');
   if (lead.status !== 'won') return toastError('يُحوَّل العميل المحتمل إلى عميل بعد تسكير البيعة.');
   if (lead.clientId) return toastError('هذا العميل المحتمل مُحوَّل إلى عميل مسبقاً.');
@@ -632,7 +637,8 @@ export async function openConvertModal(lead) {
 
           toastSuccess(`تم إنشاء ملف العميل «${name}».`);
           api.close();
-          if (can(session.claims, 'clients.view')) location.hash = `#/clients/${clientRef.id}`;
+          if (onDone) await onDone(clientRef.id, name);
+          else if (can(session.claims, 'clients.view')) location.hash = `#/clients/${clientRef.id}`;
         } catch (err) {
           reportError(err, 'convert-lead');
         } finally {
@@ -640,6 +646,97 @@ export async function openConvertModal(lead) {
         }
       });
     }
+  });
+}
+
+/* ========================================================================== */
+/* The deal's papers: its quotation and its contract                          */
+/* ========================================================================== */
+
+/*
+ * A deal that reaches «تقديم العرض» exports its quotation from here: the
+ * first time, the ready-made offer addressed to the lead, which saveQuote
+ * numbers and links to it. Once the deal is won, its contract is drafted from
+ * that same quotation. The lead keeps both links (`quoteId`, `contractId`),
+ * set only by the server, and its history records each paper.
+ */
+
+/** From «تقديم العرض» on, and after the deal is won, it has a quotation. */
+const QUOTE_FROM = STAGE_ORDER.indexOf('proposal');
+const hasQuoteStage = (lead) => lead.status === 'won' ||
+  (lead.status === 'open' && STAGE_ORDER.indexOf(lead.stage) >= QUOTE_FROM);
+
+/** The deal's client file, or a stand-in with its name when it cannot be read. */
+async function clientOfLead(lead) {
+  if (!lead.clientId) return null;
+  const client = await getOne('clients', lead.clientId).catch(() => null);
+  return client || { id: lead.clientId, name: leadTitle(lead) };
+}
+
+async function exportQuote(quoteId) {
+  const [pdf, quote] = await Promise.all([import('./utils/pdf.js'), getOne('quotes', quoteId)]);
+  if (!quote) return toastError('عرض السعر غير موجود. ربما حُذف.');
+  const client = quote.clientId ? await getOne('clients', quote.clientId).catch(() => null) : null;
+  await pdf.primeCompanyProfile();
+  await pdf.downloadPdf(pdf.buildQuoteSheet(quote, { client }),
+    `luma-quote-${quote.quoteNo || quote.id.slice(0, 6)}`);
+}
+
+async function exportContract(contractId) {
+  const [pdf, finance, contract] = await Promise.all([
+    import('./utils/pdf.js'), import('./finance.js'), getOne('contracts', contractId)
+  ]);
+  if (!contract) return toastError('العقد غير موجود. ربما حُذف.');
+  await pdf.primeCompanyProfile();
+  await pdf.downloadPdf(pdf.buildContractSheet(contract, {
+    billingCycleLabel: finance.BILLING_CYCLES[contract.billingCycle] || contract.billingCycle
+  }), `luma-contract-${contract.contractNo || contract.id.slice(0, 6)}`);
+}
+
+/** Export the deal's quotation, issuing it from the ready-made offer the first time. */
+async function quoteForLead(lead) {
+  if (lead.quoteId) return exportQuote(lead.quoteId);
+  const [{ openQuoteModal, READY_QUOTE }, client] = await Promise.all([
+    import('./finance.js'), clientOfLead(lead)
+  ]);
+  openQuoteModal(client ? [client] : [], null,
+    { ...READY_QUOTE, clientId: client?.id || '', clientName: client?.name || leadTitle(lead) },
+    { leadId: lead.id, onSaved: (result) => exportQuote(result.id) });
+}
+
+async function editLeadQuote(lead) {
+  const [{ openQuoteModal }, quote] = await Promise.all([
+    import('./finance.js'), getOne('quotes', lead.quoteId)
+  ]);
+  if (!quote) return toastError('عرض السعر غير موجود. ربما حُذف.');
+  const client = await clientOfLead({ ...lead, clientId: quote.clientId || lead.clientId });
+  openQuoteModal(client ? [client] : [], quote, null, { leadId: lead.id });
+}
+
+/**
+ * Export the won deal's contract, drafting it from its quotation the first
+ * time. A contract belongs to a client file, so a deal not yet converted is
+ * converted first and the contract opens straight after.
+ */
+async function contractForLead(lead) {
+  if (lead.contractId) return exportContract(lead.contractId);
+  if (!lead.quoteId) return toastError('أصدر عرض السعر أولاً، فالعقد يُبنى عليه.');
+  if (!lead.clientId) {
+    if (!canConvert()) {
+      return toastError('يُصدَر العقد لملف عميل. حوّل الصفقة إلى عميل أولاً، ويحتاج ذلك صلاحية «إضافة عملاء».');
+    }
+    toastInfo('يُصدَر العقد لملف عميل: أنشئ ملف العميل أولاً، ثم يُفتح العقد مباشرة.');
+    return openConvertModal(lead, { onDone: (clientId) => contractForLead({ ...lead, clientId }) });
+  }
+  const [{ openContractModal, contractSeedFromQuote }, quote, client] = await Promise.all([
+    import('./finance.js'), getOne('quotes', lead.quoteId), clientOfLead(lead)
+  ]);
+  if (!quote) return toastError('عرض السعر غير موجود. ربما حُذف.');
+  openContractModal([client], null, {
+    seed: contractSeedFromQuote(quote, { clientId: client.id }),
+    quoteId: quote.id,
+    leadId: lead.id,
+    onSaved: (result) => exportContract(result.id)
   });
 }
 
@@ -1067,6 +1164,13 @@ async function renderLead(container, leadId) {
       if (act === 'lost') openLostModal(lead);
       if (act === 'reopen') await reopenLead(lead);
       if (act === 'convert') openConvertModal(lead);
+      if (act === 'quote' || act === 'contract') {
+        // Exporting renders the paper to a PDF, which takes a moment.
+        setBusy(node, true);
+        try { await (act === 'quote' ? quoteForLead(lead) : contractForLead(lead)); }
+        finally { setBusy(node, false); }
+      }
+      if (act === 'quote-edit') await editLeadQuote(lead);
       if (act === 'delete' && await deleteLead(lead)) location.hash = '#/sales';
       if (act === 'copy-id') {
         await navigator.clipboard.writeText(lead.id);
@@ -1110,6 +1214,16 @@ async function renderLead(container, leadId) {
     const follow = followUpState(lead);
     const currentIndex = STAGE_ORDER.indexOf(lead.stage);
 
+    // From «تقديم العرض» on the deal exports its quotation; once it is won,
+    // the contract drafted from that quotation.
+    const quoteRow = hasQuoteStage(lead) || lead.quoteId ? `
+      <div class="flex gap-2">
+        <button class="btn btn--secondary flex-1" data-do="quote">
+          <i data-lucide="file-down"></i> تصدير عرض السعر</button>
+        ${lead.quoteId ? `<button class="icon-btn" data-do="quote-edit" title="تعديل عرض السعر"
+          aria-label="تعديل عرض السعر"><i data-lucide="pencil"></i></button>` : ''}
+      </div>` : '';
+
     const actions = [];
     if (isOpen) {
       actions.push('<button class="btn btn--secondary" data-do="edit"><i data-lucide="pencil"></i> تعديل</button>');
@@ -1120,8 +1234,14 @@ async function renderLead(container, leadId) {
       } else {
         actions.push('<button class="btn btn--success" data-do="won"><i data-lucide="trophy"></i> تم البيع</button>');
       }
+      if (quoteRow) actions.push(quoteRow);
       actions.push('<button class="btn btn--outline-danger" data-do="lost"><i data-lucide="circle-x"></i> خسارة الصفقة</button>');
     } else {
+      if (lead.status === 'won') {
+        actions.push(`<button class="btn btn--primary" data-do="contract"><i data-lucide="file-signature"></i>
+          ${lead.contractId ? 'تصدير العقد' : 'تصدير عقد من عرض السعر'}</button>`);
+      }
+      if (quoteRow) actions.push(quoteRow);
       if (lead.status === 'won' && !lead.clientId && canConvert()) {
         actions.push('<button class="btn btn--primary" data-do="convert"><i data-lucide="user-check"></i> تحويل إلى عميل</button>');
       }
@@ -1231,6 +1351,8 @@ async function renderLead(container, leadId) {
             ${kv('السجل التجاري', lead.commercialReg ? `<span class="ltr">${esc(lead.commercialReg)}</span>` : '—')}
             ${kv('المصدر', esc(SOURCES[lead.source] || lead.source || '—'))}
             ${kv('القيمة التقديرية', lead.valueMinor ? esc(formatMinor(lead.valueMinor)) : '—')}
+            ${lead.quoteNo ? kv('عرض السعر', `<span class="ltr">${esc(lead.quoteNo)}</span>`) : ''}
+            ${lead.contractNo ? kv('العقد', `<span class="ltr">${esc(lead.contractNo)}</span>`) : ''}
             ${isOpen ? kv('المتابعة القادمة', followText) : ''}
             ${kv('في المرحلة منذ', `${esc(formatDate(lead.stageChangedAt, { short: true }))}
               <div class="fs-xs text-muted">نقله ${esc(nameOf(lead.stageChangedBy))}</div>`)}
@@ -1292,6 +1414,14 @@ async function renderLead(container, leadId) {
           tone: 'success',
           html: `${who} حوّله إلى عميل${can(session.claims, 'clients.view') && e.clientId
             ? ` — <a class="card__link" href="#/clients/${attr(e.clientId)}">ملف العميل</a>` : ''}`
+        };
+      case 'quote':
+        return { tone: 'brand', html: `${who} أصدر عرض السعر <span class="ltr">${esc(e.quoteNo || '')}</span>` };
+      case 'contract':
+        return {
+          tone: 'success',
+          html: `${who} أصدر العقد <span class="ltr">${esc(e.contractNo || '')}</span>${e.quoteNo
+            ? ` بناءً على عرض السعر <span class="ltr">${esc(e.quoteNo)}</span>` : ''}`
         };
       case 'owner': return { tone: 'info', html: `${who} أسنده إلى <strong>${esc(nameOf(e.to))}</strong>` };
       case 'edited':

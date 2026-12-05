@@ -20,7 +20,7 @@
 
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { db, FieldValue, REGION } = require('../lib/admin');
-const { requireAuth, requirePermission } = require('../lib/permissions');
+const { requireAuth, requirePermission, has } = require('../lib/permissions');
 const { assert, str } = require('../lib/validate');
 const { writeAudit } = require('../lib/audit');
 
@@ -29,6 +29,40 @@ const {
 } = require('./helpers');
 
 const opts = { region: REGION, cors: true };
+
+/* ========================================================================== */
+/* Papers issued from a sales lead                                            */
+/* ========================================================================== */
+
+/**
+ * The salesperson who works a deal issues its quotation and, once the deal is
+ * won, its contract. A paper tied to a lead is therefore open to whoever may
+ * work that lead (its owner, or a sales manager) as well as to finance. The
+ * same split as the /leads Security Rules.
+ */
+function canWorkLead(caller, lead) {
+  return has(caller, 'sales.manage') ||
+    (has(caller, 'sales.view') && lead.ownerId === caller.uid);
+}
+
+function deny() {
+  throw new HttpsError('permission-denied', 'لا تملك صلاحية تنفيذ هذا الإجراء.');
+}
+
+async function readLead(leadId) {
+  const snap = await db.collection('leads').doc(leadId).get();
+  assert(snap.exists, 'العميل المحتمل غير موجود.');
+  return snap.data();
+}
+
+/** An entry in the lead's own history, as the browser writes them. */
+function leadActivity(tx, leadId, caller, entry) {
+  tx.set(db.collection('leads').doc(leadId).collection('activity').doc(), {
+    ...entry,
+    actorId: caller.uid,
+    at: FieldValue.serverTimestamp()
+  });
+}
 
 /* ========================================================================== */
 /* Invoices                                                                   */
@@ -281,11 +315,31 @@ exports.cancelInvoice = onCall(opts, async (request) => {
  */
 exports.saveContract = onCall(opts, async (request) => {
   const caller = requireAuth(request);
-  requirePermission(caller, 'finance.manage');
 
   const data = request.data || {};
   const contractId = str(data.contractId, { max: 128, required: false, field: 'العقد' });
   const clientId = str(data.clientId, { max: 128, required: true, field: 'العميل' });
+
+  // A contract issued from a won deal is built on that deal's quotation. It is
+  // created once, for the client the lead became, and only from a quotation
+  // that belongs to the lead.
+  const quoteId = str(data.quoteId, { max: 128, required: false, field: 'عرض السعر' });
+  const leadId = str(data.leadId, { max: 128, required: false, field: 'العميل المحتمل' });
+  let lead = null;
+  let quote = null;
+  if (quoteId || leadId) {
+    assert(quoteId && leadId && !contractId, 'العقد المبني على عرض السعر يُنشأ مرة واحدة من صفحة الصفقة.');
+    lead = await readLead(leadId);
+    const quoteSnap = await db.collection('quotes').doc(quoteId).get();
+    assert(quoteSnap.exists, 'عرض السعر غير موجود.');
+    quote = quoteSnap.data();
+    assert(quote.leadId === leadId, 'عرض السعر لا يخص هذه الصفقة.');
+    assert(lead.status === 'won', 'يُصدَر العقد بعد تسكير البيعة.');
+    assert(lead.clientId && lead.clientId === clientId,
+      'العقد يُصدَر لملف العميل المرتبط بهذه الصفقة. حوّلها إلى عميل أولاً.');
+  }
+  if (!has(caller, 'finance.manage') && !(lead && canWorkLead(caller, lead))) deny();
+
   const title = str(data.title, { max: 200, required: true, field: 'اسم الباقة' });
   const startDate = str(data.startDate, { max: 10, required: true, field: 'تاريخ البداية' });
   const endDate = str(data.endDate, { max: 10, required: true, field: 'تاريخ النهاية' });
@@ -327,22 +381,44 @@ exports.saveContract = onCall(opts, async (request) => {
   }
 
   const ref = db.collection('contracts').doc();
+  const leadRef = lead ? db.collection('leads').doc(leadId) : null;
   const number = await db.runTransaction(async (tx) => {
+    // Read before any write: a second click must not issue a second contract.
+    if (leadRef) {
+      const fresh = await tx.get(leadRef);
+      assert(!fresh.data()?.contractId, 'صدر عقد لهذه الصفقة مسبقاً.');
+    }
     const allocated = await nextNumber(tx, 'contracts', 'CON');
     tx.set(ref, {
       ...payload,
       contractNo: allocated.formatted,
       contractSeq: allocated.value,
       status: 'active',
+      quoteId: quoteId || null,
+      leadId: leadId || null,
       createdBy: caller.uid,
       createdAt: FieldValue.serverTimestamp()
     });
+    if (leadRef) {
+      tx.update(leadRef, {
+        contractId: ref.id, contractNo: allocated.formatted, updatedAt: FieldValue.serverTimestamp()
+      });
+      // A contract built on the quotation means the client took it.
+      if (quote.status !== 'accepted') {
+        tx.update(db.collection('quotes').doc(quoteId), {
+          status: 'accepted', updatedAt: FieldValue.serverTimestamp()
+        });
+      }
+      leadActivity(tx, leadId, caller, {
+        type: 'contract', contractId: ref.id, contractNo: allocated.formatted, quoteNo: quote.quoteNo || ''
+      });
+    }
     return allocated.formatted;
   });
 
   await writeAudit({
     action: 'contract.create', caller, targetId: ref.id,
-    meta: { contractNo: number, clientId, value }
+    meta: { contractNo: number, clientId, value, quoteId: quoteId || null, leadId: leadId || null }
   });
   return { id: ref.id, contractNo: number };
 });
@@ -363,10 +439,17 @@ const QUOTE_STATUSES = ['draft', 'sent', 'accepted', 'rejected'];
  */
 exports.saveQuote = onCall(opts, async (request) => {
   const caller = requireAuth(request);
-  requirePermission(caller, 'finance.manage');
 
   const data = request.data || {};
   const quoteId = str(data.quoteId, { max: 128, required: false, field: 'عرض السعر' });
+
+  // A quotation issued from a sales deal is tied to its lead, which lets the
+  // salesperson working the deal issue and edit it without finance rights.
+  const leadId = str(data.leadId, { max: 128, required: false, field: 'العميل المحتمل' });
+  const lead = leadId ? await readLead(leadId) : null;
+  const viaLead = !has(caller, 'finance.manage');
+  if (viaLead && !(lead && canWorkLead(caller, lead))) deny();
+
   const clientId = str(data.clientId, { max: 128, required: false, field: 'العميل' });
   let clientName = str(data.clientName, { max: 200, required: false, field: 'اسم العميل' });
   const issueDate = str(data.issueDate, { max: 10, required: true, field: 'تاريخ العرض' });
@@ -432,6 +515,8 @@ exports.saveQuote = onCall(opts, async (request) => {
     const ref = db.collection('quotes').doc(quoteId);
     const snap = await ref.get();
     assert(snap.exists, 'عرض السعر غير موجود.');
+    // Through a deal, only that deal's own quotation. Its link is never moved.
+    if (viaLead && snap.data().leadId !== leadId) deny();
     await ref.update(payload);
     await writeAudit({ action: 'quote.update', caller, targetId: quoteId, meta: { total } });
     return { id: quoteId, quoteNo: snap.data().quoteNo };
@@ -444,15 +529,22 @@ exports.saveQuote = onCall(opts, async (request) => {
       ...payload,
       quoteNo: allocated.formatted,
       quoteSeq: allocated.value,
+      leadId: leadId || null,
       createdBy: caller.uid,
       createdAt: FieldValue.serverTimestamp()
     });
+    if (leadId) {
+      tx.update(db.collection('leads').doc(leadId), {
+        quoteId: ref.id, quoteNo: allocated.formatted, updatedAt: FieldValue.serverTimestamp()
+      });
+      leadActivity(tx, leadId, caller, { type: 'quote', quoteId: ref.id, quoteNo: allocated.formatted });
+    }
     return allocated.formatted;
   });
 
   await writeAudit({
     action: 'quote.create', caller, targetId: ref.id,
-    meta: { quoteNo: number, clientId: clientId || null, total }
+    meta: { quoteNo: number, clientId: clientId || null, leadId: leadId || null, total }
   });
   return { id: ref.id, quoteNo: number };
 });
@@ -506,7 +598,15 @@ exports.deleteQuote = onCall(opts, async (request) => {
       );
     }
     quoteNo = quote.quoteNo || '';
+    // The deal it was issued from stops pointing at it, so it can issue another.
+    const leadRef = quote.leadId ? db.collection('leads').doc(quote.leadId) : null;
+    const lead = leadRef ? await tx.get(leadRef) : null;
     tx.delete(quoteRef);
+    if (lead?.exists && lead.data().quoteId === quoteId) {
+      tx.update(leadRef, {
+        quoteId: FieldValue.delete(), quoteNo: FieldValue.delete(), updatedAt: FieldValue.serverTimestamp()
+      });
+    }
   });
 
   await writeAudit({ action: 'quote.delete', caller, targetId: quoteId, meta: { quoteNo } });
@@ -533,6 +633,21 @@ exports.deleteContract = onCall(opts, async (request) => {
 
   const contractNo = snap.data().contractNo || '';
   await db.recursiveDelete(contractRef);
+
+  // The deal it was issued from stops pointing at it, so it can issue another.
+  const leadId = snap.data().leadId;
+  if (leadId) {
+    const leadRef = db.collection('leads').doc(leadId);
+    await db.runTransaction(async (tx) => {
+      const lead = await tx.get(leadRef);
+      if (lead.exists && lead.data().contractId === contractId) {
+        tx.update(leadRef, {
+          contractId: FieldValue.delete(), contractNo: FieldValue.delete(), updatedAt: FieldValue.serverTimestamp()
+        });
+      }
+    });
+  }
+
   await writeAudit({ action: 'contract.delete', caller, targetId: contractId, meta: { contractNo } });
   return { ok: true };
 });
