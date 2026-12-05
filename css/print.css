@@ -576,3 +576,28 @@
   .doc-sheet--quote .doc-body { padding: 14px 32px 4px; }
   .doc-sheet--quote .doc-sheet__footer { margin: 0 32px; padding: 8px 0 0; }
 }
+
+/* --------------------------------------------------- monthly scope of services
+
+   A client's scope of services is one sheet, like a quotation, so it takes the
+   quotation's tighter spacing. Scoped to it: the quotation's rules above are
+   unchanged. */
+.doc-sheet--scope .doc-band { padding: 20px 56px 14px; }
+.doc-sheet--scope .doc-band__bottom { margin-top: 16px; }
+.doc-sheet--scope .doc-heading__title { font-size: 30px; margin-bottom: 8px; }
+.doc-sheet--scope .doc-body { padding: 18px 56px 6px; }
+.doc-sheet--scope .doc-section { margin-bottom: 12px; }
+.doc-sheet--scope .doc-section__title { padding-bottom: 6px; margin-bottom: 9px; }
+.doc-sheet--scope .doc-list li { line-height: 1.65; }
+.doc-sheet--scope .doc-lead { line-height: 1.75; margin-bottom: 10px; }
+.doc-sheet--scope .doc-signatures { margin-top: 18px; gap: 28px; }
+.doc-sheet--scope .doc-sign__line { height: 26px; }
+.doc-sheet--scope .doc-sheet__footer { padding: 10px 0 16px; }
+
+@media print {
+  .doc-sheet--scope { padding-top: 12mm; padding-bottom: 8mm; }
+  .doc-sheet--scope .doc-band { padding: 16px 32px 12px; }
+  .doc-sheet--scope .doc-band__bottom { margin-top: 14px; }
+  .doc-sheet--scope .doc-body { padding: 14px 32px 4px; }
+  .doc-sheet--scope .doc-sheet__footer { margin: 0 32px; padding: 8px 0 0; }
+}

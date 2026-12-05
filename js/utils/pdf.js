@@ -577,7 +577,7 @@ export function buildContractSheet(contract, { billingCycleLabel } = {}) {
         وفق الخطة التسويقية والمحتوى المعتمد والمتفق عليه بين الطرفين${services.length ? '، وتشمل الخدمات ما يلي:' : '.'}
       </p>
 
-      ${services.length ? section(contract.title || 'الخدمات المشمولة', list(services)) : ''}
+      ${services.length ? section(contract.title || 'الخدمات المشمولة', list(services, { columns: true })) : ''}
 
       ${section(monthly ? 'الباقة الشهرية' : 'الباقة', `
         <p class="doc-lead" style="margin-bottom:0">
@@ -606,7 +606,9 @@ export function buildContractSheet(contract, { billingCycleLabel } = {}) {
         ])}
       </div>
     `,
-    sheetFooter()
+    sheetFooter(),
+    // One page, like a quotation: the same tighter spacing, scoped to it.
+    { variant: 'scope' }
   );
 }
 
@@ -1317,9 +1319,10 @@ export function printSheet(html) {
 
   // Chrome prints its date, the page address and the page count in the page's
   // margin. A quotation sets its own spacing inside the sheet, so it asks for
-  // a page with no margin, and the browser has nowhere to put them.
+  // a page with no margin, and the browser has nowhere to put them. The same
+  // holds for the monthly scope of services, which is one sheet too.
   let pageStyle = null;
-  if (host.querySelector('.doc-sheet--quote')) {
+  if (host.querySelector('.doc-sheet--quote, .doc-sheet--scope')) {
     pageStyle = document.createElement('style');
     pageStyle.textContent = '@page { size: A4; margin: 0; }';
     document.head.append(pageStyle);
