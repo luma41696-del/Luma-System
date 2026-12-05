@@ -693,14 +693,32 @@ async function exportContract(contractId) {
   }), `luma-contract-${contract.contractNo || contract.id.slice(0, 6)}`);
 }
 
-/** Export the deal's quotation, issuing it from the ready-made offer the first time. */
+/**
+ * The offer a lead starts from: the standard package, priced at the value the
+ * lead was given and scoped to the services picked on it, so the offer matches
+ * the deal. A lead with no value or no services keeps the standard price and
+ * scope. The billing note is cleared: it would still quote the standard price.
+ */
+export function quoteTemplateForLead(lead, ready, client = null) {
+  const item = ready.items[0];
+  const services = (lead.services || []).map((key) => SERVICES[key]).filter(Boolean);
+  return {
+    ...ready,
+    services: services.length ? services : [...ready.services],
+    items: [{ ...item, unitPrice: lead.valueMinor > 0 ? lead.valueMinor : item.unitPrice }],
+    billingNote: '',
+    clientId: client?.id || '',
+    clientName: client?.name || leadTitle(lead)
+  };
+}
+
+/** Export the deal's quotation, issuing it from the lead's offer the first time. */
 async function quoteForLead(lead) {
   if (lead.quoteId) return exportQuote(lead.quoteId);
   const [{ openQuoteModal, READY_QUOTE }, client] = await Promise.all([
     import('./finance.js'), clientOfLead(lead)
   ]);
-  openQuoteModal(client ? [client] : [], null,
-    { ...READY_QUOTE, clientId: client?.id || '', clientName: client?.name || leadTitle(lead) },
+  openQuoteModal(client ? [client] : [], null, quoteTemplateForLead(lead, READY_QUOTE, client),
     { leadId: lead.id, onSaved: (result) => exportQuote(result.id) });
 }
 
