@@ -596,7 +596,7 @@ export function buildContractSheet(contract, { billingCycleLabel } = {}) {
 
       ${section('اعتماد العرض', `<p class="doc-lead">نأمل أن يحظى هذا العرض بقبولكم، ويسعدنا في ${esc(c.agencyName)} أن نكون شريكاً رقمياً لـ${esc(client)}، وأن نساهم في تعزيز حضورها على منصات التواصل الاجتماعي من خلال محتوى احترافي واستراتيجية تسويقية فعالة.</p>`)}
 
-      ${contract.notes ? section('ملاحظات', `<div class="doc-box">${esc(contract.notes)}</div>`) : ''}
+      ${contract.notes ? `<p class="doc-lead"><strong>ملاحظات:</strong> ${esc(contract.notes)}</p>` : ''}
 
       <div class="doc-closing">
         <p class="doc-lead">وتفضلوا بقبول فائق الاحترام والتقدير.</p>

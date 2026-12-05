@@ -595,9 +595,15 @@
 .doc-sheet--scope .doc-sheet__footer { padding: 10px 0 16px; }
 
 @media print {
-  .doc-sheet--scope { padding-top: 12mm; padding-bottom: 8mm; }
-  .doc-sheet--scope .doc-band { padding: 16px 32px 12px; }
-  .doc-sheet--scope .doc-band__bottom { margin-top: 14px; }
-  .doc-sheet--scope .doc-body { padding: 14px 32px 4px; }
-  .doc-sheet--scope .doc-sheet__footer { margin: 0 32px; padding: 8px 0 0; }
+  /* A4 is 1123px high and the sheet must end on it. What it prints is the
+     whole sheet, so the top and bottom air is kept to a few millimetres. */
+  .doc-sheet--scope { padding-top: 6mm; padding-bottom: 4mm; }
+  .doc-sheet--scope .doc-band { padding: 12px 32px 10px; }
+  .doc-sheet--scope .doc-band__bottom { margin-top: 10px; }
+  .doc-sheet--scope .doc-body { padding: 10px 32px 2px; }
+  .doc-sheet--scope .doc-section { margin-bottom: 10px; }
+  .doc-sheet--scope .doc-section__title { padding-bottom: 4px; margin-bottom: 7px; }
+  .doc-sheet--scope .doc-signatures { margin-top: 14px; }
+  .doc-sheet--scope .doc-sign__line { height: 22px; }
+  .doc-sheet--scope .doc-sheet__footer { margin: 0 32px; padding: 6px 0 0; }
 }
