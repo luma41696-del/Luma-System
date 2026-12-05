@@ -1,7 +1,8 @@
 /**
  * Official papers, gathered where documents live: the ready-made and saved
- * quotations, invoices, client contracts, employment contracts and monthly
- * client reports.
+ * quotations, invoices, client contracts, employment contracts, termination
+ * notices, training certificates, blank job applications and monthly client
+ * reports.
  *
  * Every saved paper can be printed or exported as a PDF. Quotations and
  * contracts can be edited, and removed where the record allows it (see the
@@ -23,7 +24,8 @@ import {
 import { formatMinor, toDateInput } from './utils/format.js';
 import { clientTasksQuery } from './utils/task-model.js';
 import {
-  buildInvoiceSheet, buildContractSheet, buildQuoteSheet, primeCompanyProfile, downloadPdf, printSheet
+  buildInvoiceSheet, buildContractSheet, buildQuoteSheet, buildTerminationSheet,
+  buildTrainingCertificateSheet, buildJobApplicationSheet, primeCompanyProfile, downloadPdf, printSheet
 } from './utils/pdf.js';
 import {
   openQuoteModal, openContractModal, openInvoiceModal, READY_QUOTE,
@@ -57,6 +59,12 @@ export async function renderPapers(container, ctx) {
       text: 'فاتورة لعميل بالبنود.' },
     canEmployment && { key: 'employment', icon: 'user-check', title: 'عقد عمل لموظف',
       text: 'يُعبّأ من بيانات الموظف، ويُطبع أو يُصدَّر PDF.' },
+    canEmployment && { key: 'termination', icon: 'user-x', title: 'كتاب إنهاء خدمات',
+      text: 'إشعار لموظف بإنهاء خدماته، مع تاريخ اعتبار الإنهاء.' },
+    canEmployment && { key: 'certificate', icon: 'award', title: 'شهادة إتمام تدريب',
+      text: 'شهادة لمتدرّب بمحاور البرنامج وساعاته وفترته.' },
+    canEmployment && { key: 'job-application', icon: 'clipboard-list', title: 'نموذج طلب توظيف',
+      text: 'نموذج فارغ يُطبع ويُعبّأ باليد للمتقدمين.' },
     canReport && { key: 'report', icon: 'bar-chart-3', title: 'تقرير شهري لعميل',
       text: 'ملخص أعمال العميل لشهر محدد.' }
   ].filter(Boolean);
@@ -137,6 +145,54 @@ export async function renderPapers(container, ctx) {
           const { openEmploymentContract } = await import('./employee-profile.js');
           await openEmploymentContract(profile);
         }
+      });
+    }
+
+    if (key === 'termination') {
+      return openFillPaper({
+        title: 'كتاب إنهاء خدمات',
+        fields: [
+          { id: 'name', label: 'الموظف', type: 'select', full: true,
+            options: staffOptions(directory) },
+          { id: 'date', label: 'تاريخ الكتاب', type: 'date', value: toDateInput(new Date()) },
+          { id: 'effective', label: 'اعتباراً من تاريخ', type: 'date' }
+        ],
+        build: (v) => buildTerminationSheet({
+          employeeName: v.name, date: v.date, effectiveDate: v.effective
+        }),
+        file: 'luma-termination'
+      });
+    }
+
+    if (key === 'certificate') {
+      return openFillPaper({
+        title: 'شهادة إتمام تدريب',
+        fields: [
+          { id: 'name', label: 'اسم المتدرّب', full: true },
+          { id: 'field', label: 'مجال البرنامج', value: 'التسويق والإعلان' },
+          { id: 'hours', label: 'عدد الساعات التدريبية', type: 'number', ltr: true },
+          { id: 'from', label: 'من تاريخ', type: 'date' },
+          { id: 'to', label: 'إلى تاريخ', type: 'date' },
+          { id: 'date', label: 'تاريخ الشهادة', type: 'date', value: toDateInput(new Date()) },
+          { id: 'topics', label: 'محاور البرنامج (سطر لكل محور)', type: 'textarea', full: true,
+            value: TRAINING_TOPICS.join('\n') }
+        ],
+        build: (v) => buildTrainingCertificateSheet({
+          traineeName: v.name, field: v.field, hours: v.hours, from: v.from, to: v.to,
+          date: v.date,
+          topics: v.topics.split('\n').map((line) => line.trim()).filter(Boolean)
+        }),
+        file: 'luma-certificate'
+      });
+    }
+
+    if (key === 'job-application') {
+      return openFillPaper({
+        title: 'نموذج طلب توظيف',
+        note: 'نموذج فارغ بلا بيانات: يُطبع أو يُصدَّر، ويُعبّأ باليد.',
+        fields: [],
+        build: () => buildJobApplicationSheet(),
+        file: 'luma-job-application'
       });
     }
 
@@ -339,6 +395,92 @@ export async function renderPapers(container, ctx) {
     unsubs.forEach((fn) => { try { fn(); } catch {} });
   }
   return teardown;
+}
+
+/** The topics the company's training certificate lists by default. */
+const TRAINING_TOPICS = [
+  'التخطيط للحملات الإعلانية',
+  'التصميم الجرافيكي وإنتاج المحتوى البصري',
+  'التواصل مع العملاء وإدارة علاقاتهم',
+  'تطوير المهارات المهنية والعمل ضمن فريق'
+];
+
+/** Active staff, by name, for a paper that names one. */
+function staffOptions(directory) {
+  return directory
+    .filter((u) => u.status !== 'disabled')
+    .map((u) => u.displayName || u.username)
+    .filter(Boolean)
+    .sort((a, b) => a.localeCompare(b, 'ar'))
+    .map((name) => ({ value: name, label: name }));
+}
+
+/**
+ * A paper filled in on screen, then printed or exported. Nothing is saved:
+ * as with the employment contract, a blank the form leaves empty prints as a
+ * line to write on.
+ */
+function openFillPaper({ title, note = '', fields, build, file }) {
+  const control = (f) => {
+    const id = `fp-${f.id}`;
+    const wrap = (inner) => `
+      <div class="field${f.full ? ' field--full' : ''}">
+        <label class="field__label" for="${id}">${esc(f.label)}</label>
+        ${inner}
+      </div>`;
+
+    if (f.type === 'select') {
+      return wrap(`<select class="select" id="${id}">
+        <option value="">— بدون اختيار: يُعبّأ باليد —</option>
+        ${f.options.map((o) => `<option value="${attr(o.value)}">${esc(o.label)}</option>`).join('')}
+      </select>`);
+    }
+    if (f.type === 'textarea') {
+      return wrap(`<textarea class="textarea" id="${id}" rows="5" maxlength="1000">${esc(f.value || '')}</textarea>`);
+    }
+    return wrap(`<input class="input${f.ltr ? ' ltr' : ''}" id="${id}" type="${f.type || 'text'}"
+      maxlength="200" value="${attr(f.value || '')}">`);
+  };
+
+  openModal({
+    title,
+    size: 'lg',
+    bodyHTML: `
+      ${note ? `<div class="security-note mb-4"><i data-lucide="info"></i><div>${esc(note)}</div></div>` : ''}
+      ${fields.length ? `<div class="form-grid">${fields.map(control).join('')}</div>` : ''}`,
+    footerHTML: `
+      <button class="btn btn--ghost" data-modal-close>إغلاق</button>
+      <button class="btn btn--secondary" id="fp-print"><i data-lucide="printer"></i> طباعة</button>
+      <button class="btn btn--primary" id="fp-pdf"><i data-lucide="file-down"></i> تنزيل PDF</button>`,
+    onMount: (api) => {
+      refreshIcons(api.root);
+
+      const values = () => Object.fromEntries(fields.map((f) => [
+        f.id, (api.$(`#fp-${f.id}`)?.value ?? '').trim()
+      ]));
+      const sheetNow = async () => {
+        await primeCompanyProfile();
+        return build(values());
+      };
+
+      const run = async (buttonId, action) => {
+        const button = api.$(buttonId);
+        setBusy(button, true);
+        try {
+          await action();
+        } catch (err) {
+          reportError(err, 'paper-fill');
+        } finally {
+          setBusy(button, false);
+        }
+      };
+
+      api.$('#fp-print').addEventListener('click', () =>
+        run('#fp-print', async () => printSheet(await sheetNow())));
+      api.$('#fp-pdf').addEventListener('click', () =>
+        run('#fp-pdf', async () => downloadPdf(await sheetNow(), file)));
+    }
+  });
 }
 
 /**

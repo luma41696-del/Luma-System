@@ -14,7 +14,7 @@
  */
 
 import { esc } from './dom.js';
-import { formatDate, formatDateTime, formatDuration, formatMinor } from './format.js';
+import { formatDate, formatDateTime, formatDuration, formatMinor, toDate } from './format.js';
 import { toastError, toastInfo } from './toast.js';
 import { getOne } from './api.js';
 import { dinarsInWords } from './arabic-words.js';
@@ -129,6 +129,66 @@ function list(items, { columns = false } = {}) {
     .map((item) => `<li>${esc(item)}</li>`).join('')}</ul>`;
 }
 
+/* -------------------------------------------------------- printed forms */
+
+/**
+ * A blank on a printed form: its label, then a dotted line to write on. A
+ * value fills the line, so the same form serves filled and blank copies.
+ */
+function fillLine(label, value = '', { full = false, ltr = false } = {}) {
+  return `<div class="doc-fill${full ? ' doc-fill--full' : ''}">
+    <span class="doc-fill__k">${esc(label)}</span>
+    <span class="doc-fill__v${ltr ? ' ltr' : ''}">${esc(value)}</span>
+  </div>`;
+}
+
+/** A tick box with its words. Ticked, the box is filled. */
+function checkBox(label, on = false) {
+  return `<span class="doc-check${on ? ' is-on' : ''}"><span class="doc-check__box"></span>${esc(label)}</span>`;
+}
+
+/** A question with its answers as tick boxes, all empty — for a blank form. */
+function choiceLine(question, options) {
+  return `<div class="doc-fill doc-fill--full">
+    <span class="doc-fill__k">${esc(question)}</span>
+    <span class="doc-checks">${options.map((o) => checkBox(o)).join('')}</span>
+  </div>`;
+}
+
+/** A blank written inside a sentence: the value in bold, or a dotted gap. */
+function inlineFill(value, width = '9em') {
+  return value
+    ? `<strong>${esc(value)}</strong>`
+    : `<span style="display:inline-block;min-width:${width};border-bottom:1px dotted #8A909C"></span>`;
+}
+
+/** The time between two HH:MM values in Arabic, or '' if either is missing. */
+function durationText(from, to) {
+  if (!from || !to) return '';
+  const [fh, fm] = from.split(':').map(Number);
+  const [th, tm] = to.split(':').map(Number);
+  const minutes = (th * 60 + tm) - (fh * 60 + fm);
+  if (!(minutes > 0)) return '';
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return [hours && `${hours} ساعة`, rest && `${rest} دقيقة`].filter(Boolean).join(' و');
+}
+
+/** Whole months between two dates, to the nearest; 0 when either is unknown. */
+function monthsBetween(start, end) {
+  const a = toDate(start);
+  const b = toDate(end);
+  if (!a || !b) return 0;
+  return Math.round((b - a) / (30.44 * 24 * 3600 * 1000));
+}
+
+function monthsPhrase(months) {
+  if (months === 1) return 'شهر';
+  if (months === 2) return 'شهرين';
+  if (months <= 10) return `${months} أشهر`;
+  return `${months} شهراً`;
+}
+
 /**
  * The letterhead: a grey band with the mark in the corner the page starts
  * from and the issuer opposite it, then — below — who the paper is for
@@ -139,19 +199,20 @@ function list(items, { columns = false } = {}) {
  * @param {string} [o.number]  its reference, if it has one
  * @param {string} [o.numberLabel]
  * @param {*}      [o.date]    defaults to today
+ * @param {boolean} [o.blankDate] a form to date by hand: the date is a dotted line
  * @param {string} [o.dateLabel]
  * @param {Array<[string,string,boolean?]>} [o.meta] further [label, value, ltr] pairs
  * @param {{label:string, name:string, lines?:string[]}} [o.party]
  */
 function sheetHeader({
-  title, number = '', numberLabel = 'الرقم', date = new Date(), dateLabel = 'التاريخ',
-  meta = [], party = null
+  title, number = '', numberLabel = 'الرقم', date = new Date(), blankDate = false,
+  dateLabel = 'التاريخ', meta = [], party = null
 }) {
   const c = company;
   const contact = [c.phone, c.email, c.website].filter(Boolean);
   const pairs = [
     ...(number ? [[numberLabel, number, true]] : []),
-    [dateLabel, formatDate(date)],
+    [dateLabel, blankDate ? '' : formatDate(date)],
     ...meta.filter(([, v]) => v)
   ];
 
@@ -185,7 +246,7 @@ function sheetHeader({
           <h1 class="doc-heading__title">${esc(title)}</h1>
           <dl class="doc-heading__meta">
             ${pairs.map(([k, v, ltr]) => `
-              <dt>${esc(k)}</dt><dd${ltr ? '' : ' style="direction:rtl"'}>${esc(v)}</dd>`).join('')}
+              <dt>${esc(k)}</dt><dd${v === '' ? ' class="doc-blank"' : ''}${ltr ? '' : ' style="direction:rtl"'}>${esc(v)}</dd>`).join('')}
           </dl>
         </div>
       </div>
@@ -248,6 +309,8 @@ function signatures(parties) {
  * @param {object} manager  approver profile (optional)
  */
 export function buildRequestSheet(request, employee = {}, manager = {}) {
+  if (request.type === 'departure') return buildDepartureSheet(request, employee, manager);
+
   const type = REQUEST_TYPES[request.type] || { ar: 'طلب إداري' };
   const status = STATUS_META[request.status] || STATUS_META.draft;
 
@@ -303,6 +366,82 @@ export function buildRequestSheet(request, employee = {}, manager = {}) {
         { role: 'الموظف', name: employee.displayName },
         { role: 'الإدارة', name: manager.displayName || '' }
       ])}
+    `,
+    sheetFooter()
+  );
+}
+
+/** The three kinds of departure the company's form offers. */
+export const DEPARTURE_KINDS = Object.freeze({
+  personal:  'مغادرة شخصية',
+  official:  'مغادرة رسمية (لأغراض العمل)',
+  emergency: 'مغادرة طارئة'
+});
+
+/**
+ * The company's departure form, as it was filed. Each line the form asks for
+ * is filled from the request; the kind of departure and the decision are the
+ * ticked boxes. Anything the request does not hold stays a blank line.
+ */
+function buildDepartureSheet(request, employee = {}, manager = {}) {
+  const decision = request.status;
+
+  return sheet(
+    sheetHeader({
+      title: 'نموذج طلب مغادرة',
+      number: request.requestNo || request.id?.slice(0, 8),
+      numberLabel: 'رقم الطلب',
+      date: request.createdAt,
+      dateLabel: 'التاريخ',
+      party: {
+        label: 'مقدّم الطلب',
+        name: employee.displayName,
+        lines: [employee.rolesLabel, employee.departmentLabel || employee.department]
+      }
+    }),
+    `
+      <div class="doc-fills">
+        ${fillLine('اسم الموظف', employee.displayName || '')}
+        ${fillLine('المسمى الوظيفي', employee.rolesLabel || '')}
+      </div>
+
+      ${section('تفاصيل المغادرة', `<div class="doc-fills">
+        ${fillLine('تاريخ المغادرة', request.fromDate ? formatDate(request.fromDate) : '')}
+        ${fillLine('وقت الخروج', request.fromTime || '', { ltr: true })}
+        ${fillLine('وقت العودة المتوقع', request.toTime || '', { ltr: true })}
+        ${fillLine('مدة المغادرة', durationText(request.fromTime, request.toTime))}
+      </div>`)}
+
+      ${section('نوع المغادرة', `<div class="doc-checks doc-checks--wide">
+        ${Object.entries(DEPARTURE_KINDS).map(([key, label]) =>
+          checkBox(label, request.departureKind === key)).join('')}
+      </div>`)}
+
+      ${section('سبب المغادرة', `<div class="doc-box doc-box--form">${esc(request.reason || '')}</div>`)}
+
+      <div class="doc-fills doc-fills--sign">
+        ${fillLine('اسم الموظف', employee.displayName || '')}
+        ${fillLine('توقيع الموظف', '')}
+      </div>
+
+      <section class="doc-section doc-section--office">
+        <div class="doc-section__title">خاص بالإدارة</div>
+        <div class="doc-fill doc-fill--full">
+          <span class="doc-fill__k">قرار الإدارة</span>
+          <span class="doc-checks">
+            ${checkBox('موافق', decision === 'approved')}
+            ${checkBox('غير موافق', decision === 'rejected')}
+          </span>
+        </div>
+        <div class="doc-fill doc-fill--full doc-fill--stack">
+          <span class="doc-fill__k">ملاحظات الإدارة</span>
+          <div class="doc-box doc-box--form">${esc(request.managerResponse || '')}</div>
+        </div>
+        <div class="doc-fills doc-fills--sign">
+          ${fillLine('اسم المسؤول', manager.displayName || '')}
+          ${fillLine('توقيع المسؤول', '')}
+        </div>
+      </section>
     `,
     sheetFooter()
   );
@@ -403,33 +542,195 @@ export function buildInvoiceSheet(invoice, { statusLabel, statusTone, client = n
   );
 }
 
-/** Service contract — value, cycle, term and the services it covers. */
+/** How the contract says each billing cycle is paid. */
+const CYCLE_PAYMENT = {
+  monthly:   'يتم دفع قيمة الاشتراك شهرياً.',
+  quarterly: 'يتم دفع قيمة الاشتراك كل ثلاثة أشهر.',
+  yearly:    'يتم دفع قيمة الاشتراك سنوياً.',
+  one_time:  'يتم دفع قيمة الباقة دفعة واحدة.'
+};
+
+/**
+ * The monthly scope of services — the company's wording for a client package:
+ * what is delivered, what it costs, how it is paid, and the terms that keep
+ * extras and the ad budget outside it. The contract's own figures, services
+ * and client fill the blanks.
+ */
 export function buildContractSheet(contract, { billingCycleLabel } = {}) {
+  const c = company;
+  const monthly = contract.billingCycle === 'monthly';
+  const months = Math.max(0, monthsBetween(contract.startDate, contract.endDate));
+  const services = contract.services || [];
+  const client = contract.clientName || '—';
+
   return sheet(
     sheetHeader({
-      title: 'عقد خدمات',
+      title: 'نطاق الخدمات الشهرية',
       number: contract.contractNo,
       numberLabel: 'رقم العقد',
       date: contract.startDate,
-      dateLabel: 'تاريخ البداية',
-      meta: [['تاريخ النهاية', contract.endDate ? formatDate(contract.endDate) : '']],
-      party: { label: 'العميل', name: contract.clientName }
+      dateLabel: 'التاريخ',
+      party: { label: 'الطرف الثاني', name: contract.clientName }
     }),
     `
-      ${section('تفاصيل الباقة', `<div class="doc-grid">
-        ${row('اسم الباقة', contract.title)}
-        ${row('قيمة الباقة', formatMinor(contract.value))}
-        ${row('دورة الدفع', billingCycleLabel || contract.billingCycle)}
-        ${row('مدة العقد', `${formatDate(contract.startDate)} — ${formatDate(contract.endDate)}`)}
-      </div>`)}
+      <p class="doc-lead">
+        يلتزم الطرف الأول <strong>${esc(c.agencyName)}</strong> بتقديم خدمات إدارة المحتوى والتسويق الرقمي
+        للطرف الثاني <strong>${esc(client)}</strong>${months ? ` لمدة ${esc(monthsPhrase(months))}` : ''}،
+        وفق الخطة التسويقية والمحتوى المعتمد والمتفق عليه بين الطرفين${services.length ? '، وتشمل الخدمات ما يلي:' : '.'}
+      </p>
 
-      ${contract.services?.length ? section('الخدمات المشمولة', list(contract.services)) : ''}
+      ${services.length ? section(contract.title || 'الخدمات المشمولة', list(services)) : ''}
+
+      ${section(monthly ? 'الباقة الشهرية' : 'الباقة', `
+        <p class="doc-lead" style="margin-bottom:0">
+          <strong>${monthly ? 'القيمة الشهرية' : 'قيمة الباقة'}: ${esc(formatMinor(contract.value))}</strong>
+        </p>
+        <p class="doc-lead">تشمل جميع الخدمات المذكورة أعلاه وفق تفاصيل الباقة المتفق عليها.</p>`)}
+
+      ${section('شروط الدفع', list([
+        CYCLE_PAYMENT[contract.billingCycle] || `يتم دفع قيمة الاشتراك ${billingCycleLabel || ''}.`,
+        'أي أعمال أو خدمات إضافية خارج نطاق الباقة يتم تسعيرها بشكل منفصل.',
+        'الميزانية الإعلانية غير مشمولة في قيمة العرض.',
+        'يبدأ تنفيذ العمل بعد اعتماد العرض واستلام المواد والمعلومات المطلوبة من العميل.'
+      ]))}
+
+      ${section('التزامنا', `<p class="doc-lead">يسعدنا في ${esc(c.agencyName)} أن نكون شريككم في بناء حضور رقمي احترافي، وتعزيز ظهور علامتكم التجارية والوصول إلى جمهوركم المستهدف من خلال محتوى واستراتيجية تسويقية فعالة.</p>`)}
+
+      ${section('اعتماد العرض', `<p class="doc-lead">نأمل أن يحظى هذا العرض بقبولكم، ويسعدنا في ${esc(c.agencyName)} أن نكون شريكاً رقمياً لـ${esc(client)}، وأن نساهم في تعزيز حضورها على منصات التواصل الاجتماعي من خلال محتوى احترافي واستراتيجية تسويقية فعالة.</p>`)}
+
       ${contract.notes ? section('ملاحظات', `<div class="doc-box">${esc(contract.notes)}</div>`) : ''}
 
-      ${signatures([
-        { role: 'الطرف الأول', name: company.legalName || company.agencyName },
-        { role: 'الطرف الثاني', name: contract.clientName }
-      ])}
+      <div class="doc-closing">
+        <p class="doc-lead">وتفضلوا بقبول فائق الاحترام والتقدير.</p>
+        ${signatures([
+          { role: 'المدير التنفيذي', name: c.representativeName },
+          { role: 'الطرف الثاني', name: contract.clientName }
+        ])}
+      </div>
+    `,
+    sheetFooter()
+  );
+}
+
+/**
+ * The company's notice that an employee's service ends. Blanks left empty
+ * print as lines to write on: the effective date and the name, if not given.
+ */
+export function buildTerminationSheet({ employeeName = '', date = new Date(), effectiveDate = '' } = {}) {
+  const c = company;
+  return sheet(
+    sheetHeader({ title: 'كتاب إنهاء خدمات', date: date || new Date(), blankDate: !date, dateLabel: 'التاريخ' }),
+    `
+      <div class="doc-fills">${fillLine('المحترم/ة', employeeName, { full: true })}</div>
+
+      <p class="doc-lead"><strong>الموضوع: إشعار بإنهاء خدمات</strong></p>
+      <p class="doc-lead">تحيّة طيبة وبعد،،،</p>
+      <p class="doc-lead">
+        تود شركة لوما للدعاية والإعلان إعلامكم بقرارها إنهاء خدماتكم لدى الشركة، وذلك اعتباراً من تاريخ
+        ${inlineFill(effectiveDate ? formatDate(effectiveDate) : '', '10em')}.
+      </p>
+      <p class="doc-lead">
+        يرجى مراجعة الإدارة لاستكمال إجراءات إنهاء العمل، وتسليم جميع العهد والممتلكات والوثائق الخاصة
+        بالشركة، وتسوية المستحقات المالية وفقاً لأحكام قانون العمل الأردني.
+      </p>
+      <p class="doc-lead">
+        نشكر لكم الفترة التي قضيتموها بالعمل لدى الشركة، ونتمنى لكم التوفيق في مسيرتكم القادمة.
+      </p>
+
+      <div class="doc-closing">
+        <p class="doc-lead">وتفضلوا بقبول فائق التقدير والاحترام،</p>
+        <div class="doc-sign-stack">
+          <div class="doc-sign__role">إدارة ${esc(c.legalName || c.agencyName)}</div>
+          ${fillLine('الاسم', '')}
+          ${fillLine('التوقيع', '')}
+          ${fillLine('ختم الشركة', '')}
+        </div>
+      </div>
+    `,
+    sheetFooter()
+  );
+}
+
+/** The company's certificate that a trainee completed a training programme. */
+export function buildTrainingCertificateSheet({
+  traineeName = '', field = '', from = '', to = '', hours = '', topics = [], date = new Date()
+} = {}) {
+  return sheet(
+    sheetHeader({ title: 'شهادة إتمام تدريب', date: date || new Date(), blankDate: !date, dateLabel: 'التاريخ' }),
+    `
+      <p class="doc-lead">
+        تشهد إدارة شركة لوما للدعاية والإعلان بأن المتدرّب/ة ${inlineFill(traineeName, '14em')}
+        قد أتمّ/ت بنجاح البرنامج التدريبي في مجال ${inlineFill(field, '12em')}،
+        خلال الفترة الممتدة من ${inlineFill(from ? formatDate(from) : '', '8em')}
+        ولغاية ${inlineFill(to ? formatDate(to) : '', '8em')}،
+        بواقع ${inlineFill(hours, '4em')} ساعة تدريبية.
+      </p>
+
+      <p class="doc-lead">وقد اشتمل البرنامج التدريبي على المحاور التالية:</p>
+      <div style="margin-bottom:16px">${list(topics)}</div>
+
+      <p class="doc-lead">
+        وقد لوحظ خلال فترة التدريب مستوى متميّز من الالتزام والانضباط المهني والكفاءة في أداء المهام الموكلة.
+        وعليه، مُنحت هذه الشهادة توثيقاً لإتمام متطلبات البرنامج التدريبي بنجاح، وتقديراً للجهد المبذول
+        والأداء المهني، مع تمنياتنا بدوام التوفيق والنجاح في المسيرة المهنية.
+      </p>
+
+      <div style="width:44%">
+        ${signatures([{ role: 'المدير العام', name: company.representativeName }])}
+      </div>
+    `,
+    sheetFooter()
+  );
+}
+
+/** The company's blank application form, for a candidate to fill in by hand. */
+export function buildJobApplicationSheet() {
+  const history = Array.from({ length: 3 }, () => '<tr><td></td><td></td><td></td><td></td></tr>').join('');
+
+  return sheet(
+    sheetHeader({ title: 'نموذج طلب توظيف', blankDate: true, dateLabel: 'التاريخ' }),
+    `
+      ${section('الوضع الوظيفي', `<div class="doc-fills">
+        ${choiceLine('هل تعمل حالياً؟', ['نعم', 'لا'])}
+        ${choiceLine('نوع الدوام المطلوب', ['كامل', 'جزئي'])}
+        ${fillLine('متى يمكنك المباشرة بالعمل؟', '', { full: true })}
+        ${fillLine('الراتب المتوقع (دينار أردني)', '')}
+        ${fillLine('تاريخ تقديم الطلب', '')}
+      </div>`)}
+
+      ${section('البيانات الشخصية', `<div class="doc-fills">
+        ${fillLine('الاسم الرباعي', '', { full: true })}
+        ${fillLine('تاريخ الميلاد', '', { ltr: true })}
+        ${fillLine('رقم الهاتف', '', { ltr: true })}
+        ${fillLine('مكان السكن', '')}
+        ${fillLine('التخصص', '')}
+        ${fillLine('سنة التخرج', '')}
+        ${fillLine('اسم الجامعة', '')}
+        ${fillLine('الوظيفة المتقدم لها', '', { full: true })}
+      </div>`)}
+
+      ${section('الخبرة والمهارات', `<div class="doc-fills">
+        ${fillLine('عدد سنوات الخبرة', '')}
+        ${fillLine('ما البرامج والأدوات التي تتقن استخدامها؟', '', { full: true })}
+        ${choiceLine('هل لديك القدرة على العمل ضمن فريق وتحمّل ضغط العمل؟', ['نعم', 'لا'])}
+        ${fillLine('لماذا ترغب بالانضمام إلى شركة لوما؟', '', { full: true })}
+      </div>
+      <table class="doc-table doc-table--form">
+        <thead><tr>
+          <th>آخر شركة عملت بها</th><th>المسمى الوظيفي السابق</th><th>مدة العمل</th><th>سبب ترك العمل السابق</th>
+        </tr></thead>
+        <tbody>${history}</tbody>
+      </table>`)}
+
+      ${section('جهات الاتصال المهنية السابقة', `
+        <p class="doc-lead">يرجى تزويدنا ببيانات شخصين سبق لك التعامل أو العمل معهما، ويمكن التواصل معهما للحصول على توصية مهنية.</p>
+        ${['الشخص الأول', 'الشخص الثاني'].map((who) => `
+          <div class="doc-fills" style="margin-bottom:10px">
+            ${fillLine(`${who} — الاسم`, '')}
+            ${fillLine('رقم الهاتف', '', { ltr: true })}
+            ${fillLine('اسم الشركة / جهة العمل', '')}
+            ${fillLine('صلة العمل', '')}
+          </div>`).join('')}`)}
     `,
     sheetFooter()
   );

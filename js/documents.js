@@ -23,7 +23,7 @@ import {
 import { sanitizeText, sanitizeMultiline } from './utils/sanitize.js';
 import { uploadFile, pickFiles, paths } from './utils/upload.js';
 import { uploadsEnabled } from './features.js';
-import { buildRequestSheet, downloadPdf, printSheet } from './utils/pdf.js';
+import { buildRequestSheet, downloadPdf, printSheet, DEPARTURE_KINDS } from './utils/pdf.js';
 import { createPagedFeed, mountLoadMore } from './utils/paging.js';
 
 export const REQUEST_TYPES = {
@@ -311,6 +311,8 @@ async function renderDetail(container, requestId) {
                 <span class="kv__v num">${esc(request.fromTime)}</span></div>` : ''}
               ${request.toTime ? `<div class="kv"><span class="kv__k">إلى الساعة</span>
                 <span class="kv__v num">${esc(request.toTime)}</span></div>` : ''}
+              ${request.departureKind ? `<div class="kv"><span class="kv__k">نوع المغادرة</span>
+                <span class="kv__v">${esc(DEPARTURE_KINDS[request.departureKind] || request.departureKind)}</span></div>` : ''}
               ${request.amount ? `<div class="kv"><span class="kv__k">المبلغ</span>
                 <span class="kv__v num">${esc(formatMoney(request.amount))}</span></div>` : ''}
               ${request.installments ? `<div class="kv"><span class="kv__k">عدد الأقساط</span>
@@ -591,6 +593,13 @@ export function openRequestModal({ type = 'leave' } = {}) {
             <label class="field__label" for="r-to-time">إلى الساعة</label>
             <input class="input" id="r-to-time" type="time" value="16:00">
           </div>
+          <div class="field">
+            <label class="field__label" for="r-departure-kind">نوع المغادرة</label>
+            <select class="select" id="r-departure-kind">
+              ${Object.entries(DEPARTURE_KINDS).map(([key, label]) =>
+                `<option value="${key}"${key === 'personal' ? ' selected' : ''}>${esc(label)}</option>`).join('')}
+            </select>
+          </div>
         </div>`;
     }
     if (kind === 'late') {
@@ -751,6 +760,7 @@ export function openRequestModal({ type = 'leave' } = {}) {
           payload.toDate = date;
           payload.fromTime = api.$('#r-from-time').value;
           payload.toTime = api.$('#r-to-time').value;
+          payload.departureKind = api.$('#r-departure-kind').value;
         } else if (currentType === 'late') {
           const date = api.$('#r-date').value;
           const arriveAt = api.$('#r-to-time').value;
