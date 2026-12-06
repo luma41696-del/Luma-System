@@ -124,9 +124,19 @@ function section(title, body) {
   </section>`;
 }
 
+/**
+ * A bulleted list. `columns` sets it in two, the first half on the right.
+ *
+ * The two columns are two lists side by side, not CSS `columns`: html2canvas
+ * cannot draw a multi-column box, and in the PDF one item's bullet came out
+ * as a blue oval stretched across both columns, over the words.
+ */
 function list(items, { columns = false } = {}) {
-  return `<ul class="doc-list${columns ? ' doc-list--cols' : ''}">${items.filter(Boolean)
-    .map((item) => `<li>${esc(item)}</li>`).join('')}</ul>`;
+  const lines = items.filter(Boolean);
+  const ul = (part) => `<ul class="doc-list">${part.map((item) => `<li>${esc(item)}</li>`).join('')}</ul>`;
+  if (!columns || lines.length < 2) return ul(lines);
+  const half = Math.ceil(lines.length / 2);
+  return `<div class="doc-list-cols">${ul(lines.slice(0, half))}${ul(lines.slice(half))}</div>`;
 }
 
 /* -------------------------------------------------------- printed forms */
@@ -286,6 +296,15 @@ function sheetFooter({ payment = false, reference = '', note = '' } = {}) {
 function sheet(header, body, footer, { variant = '' } = {}) {
   const cls = variant ? ` doc-sheet--${variant}` : '';
   return `<div class="doc-sheet${cls}">${header}<main class="doc-body">${body}</main>${footer}</div>`;
+}
+
+/**
+ * The sales manager's name, from the signatories in Settings → النظام: the
+ * one whose role mentions sales. Blank if none is set, so the line is signed
+ * by hand rather than under someone else's name.
+ */
+function salesManagerName() {
+  return (company.signatories || []).find((s) => /المبيعات/.test(s?.role || ''))?.name || '';
 }
 
 function signatures(parties) {
@@ -601,7 +620,7 @@ export function buildContractSheet(contract, { billingCycleLabel } = {}) {
       <div class="doc-closing">
         <p class="doc-lead">وتفضلوا بقبول فائق الاحترام والتقدير.</p>
         ${signatures([
-          { role: 'المدير التنفيذي', name: c.representativeName },
+          { role: 'مدير المبيعات', name: salesManagerName() },
           { role: 'الطرف الثاني', name: contract.clientName }
         ])}
       </div>
@@ -858,13 +877,12 @@ export function buildQuoteSheet(quote, { client = null } = {}) {
   const grand = quote.total ?? subtotal - (quote.discount || 0);
 
   const days = validityDays(quote.issueDate, quote.validUntil);
-  const salesManager = (company.signatories || []).find((s) => /المبيعات/.test(s?.role || ''));
 
   // Luma signs first, then the sales manager, then the client. The client's
   // line carries the company's name, which is who it signs for.
   const signers = [
     { role: 'توقيع شركة لوما', name: '', label: '' },
-    { role: 'مدير المبيعات', name: salesManager?.name || '', label: '' },
+    { role: 'مدير المبيعات', name: salesManagerName(), label: '' },
     { role: 'توقيع العميل', name: quote.clientName || '', label: '' }
   ];
 

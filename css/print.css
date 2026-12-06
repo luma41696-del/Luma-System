@@ -192,9 +192,10 @@
   line-height: 1.85;
 }
 /* A long list of short items — a scope of services — reads in two columns
-   and takes half the page. */
-.doc-list--cols { columns: 2; column-gap: 36px; }
-.doc-list--cols li { break-inside: avoid; }
+   and takes half the page. Two lists in a flex row rather than CSS `columns`,
+   which html2canvas cannot draw (see list() in js/utils/pdf.js). */
+.doc-list-cols { display: flex; gap: 36px; }
+.doc-list-cols > .doc-list { flex: 1 1 0; min-width: 0; }
 .doc-list li::before {
   content: "";
   position: absolute;
