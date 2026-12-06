@@ -585,6 +585,9 @@ export function buildInvoiceSheet(invoice, { statusLabel, statusTone, client = n
   );
 }
 
+/** The months one payment of each billing cycle covers. */
+const CYCLE_MONTHS = { monthly: 1, quarterly: 3, yearly: 12 };
+
 /** How the contract says each billing cycle is paid. */
 const CYCLE_PAYMENT = {
   monthly:   'يتم دفع قيمة الاشتراك شهرياً.',
@@ -604,8 +607,17 @@ const CYCLE_PAYMENT = {
  */
 export function buildContractSheet(contract, { billingCycleLabel } = {}) {
   const c = company;
-  const monthly = contract.billingCycle === 'monthly';
   const months = Math.max(0, monthsBetween(contract.startDate, contract.endDate));
+
+  // A contract stores one payment of its billing cycle. The monthly figure is
+  // that payment spread over the months it covers, so a quarterly contract
+  // still states the month's price the quotation quoted.
+  const value = Number(contract.value) || 0;
+  const oneTime = contract.billingCycle === 'one_time';
+  const perMonth = oneTime
+    ? (months ? Math.round(value / months) : null)
+    : Math.round(value / (CYCLE_MONTHS[contract.billingCycle] || 1));
+  const total = oneTime ? value : (perMonth != null && months ? perMonth * months : null);
   const services = contract.services || [];
   const client = contract.clientName || '—';
 
@@ -629,12 +641,12 @@ export function buildContractSheet(contract, { billingCycleLabel } = {}) {
 
       ${services.length ? section(contract.title || 'الخدمات المشمولة', list(services, { columns: true })) : ''}
 
-      ${section(monthly ? 'الباقة الشهرية' : 'الباقة', `
-        <p class="doc-lead" style="margin-bottom:0">
-          <strong>${monthly ? 'القيمة الشهرية' : 'قيمة الباقة'}: ${esc(formatMinor(contract.value))}</strong>
-        </p>
-        ${monthly && months ? `<p class="doc-lead" style="margin-bottom:0">
-          الإجمالي خلال ${esc(monthsPhrase(months))}: <strong>${esc(formatMinor(contract.value * months))}</strong>
+      ${section('الباقة الشهرية', `
+        ${perMonth != null ? `<p class="doc-lead" style="margin-bottom:0">
+          <strong>القيمة الشهرية: ${esc(formatMinor(perMonth))}</strong>
+        </p>` : ''}
+        ${months && total != null ? `<p class="doc-lead" style="margin-bottom:0">
+          الإجمالي خلال ${esc(monthsPhrase(months))}: <strong>${esc(formatMinor(total))}</strong>
         </p>` : ''}
         <p class="doc-lead">تشمل جميع الخدمات المذكورة أعلاه وفق تفاصيل الباقة المتفق عليها.</p>`)}
 
