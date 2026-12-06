@@ -212,7 +212,8 @@ function monthsPhrase(months) {
  * @param {boolean} [o.blankDate] a form to date by hand: the date is a dotted line
  * @param {string} [o.dateLabel]
  * @param {Array<[string,string,boolean?]>} [o.meta] further [label, value, ltr] pairs
- * @param {{label:string, name:string, lines?:string[]}} [o.party]
+ * @param {{label:string, name:string, lines?:string[]}|Array} [o.party]
+ *        one party, or several set side by side — a contract's two parties
  */
 function sheetHeader({
   title, number = '', numberLabel = 'الرقم', date = new Date(), blankDate = false,
@@ -245,13 +246,9 @@ function sheetHeader({
       </div>
 
       <div class="doc-band__bottom">
-        <div class="doc-party">
-          ${party ? `
-            <span class="doc-label">${esc(party.label)}</span>
-            <div class="doc-party__name">${esc(party.name || '—')}</div>
-            ${(party.lines || []).filter(Boolean).map((line) =>
-              `<div class="doc-party__line"${/[\u0600-\u06FF]/.test(line) ? '' : ' dir="ltr"'}>${esc(line)}</div>`).join('')}` : ''}
-        </div>
+        ${Array.isArray(party)
+          ? `<div class="doc-parties">${party.map(partyBlock).join('')}</div>`
+          : partyBlock(party)}
         <div class="doc-heading">
           <h1 class="doc-heading__title">${esc(title)}</h1>
           <dl class="doc-heading__meta">
@@ -263,11 +260,27 @@ function sheetHeader({
     </header>`;
 }
 
+/** Who the paper is for: a label, the name, and any lines under it. */
+function partyBlock(party) {
+  return `<div class="doc-party">
+    ${party ? `
+      <span class="doc-label">${esc(party.label)}</span>
+      <div class="doc-party__name">${esc(party.name || '—')}</div>
+      ${(party.lines || []).filter(Boolean).map((line) =>
+        `<div class="doc-party__line"${/[؀-ۿ]/.test(line) ? '' : ' dir="ltr"'}>${esc(line)}</div>`).join('')}` : ''}
+  </div>`;
+}
+
 /**
  * The foot of the page. Papers that ask for money say where to send it;
  * everything else carries the company's line instead.
  */
-function sheetFooter({ payment = false, reference = '', note = '' } = {}) {
+/**
+ * The foot of every paper: the tagline or the bank details, and on the left
+ * a stamp saying the system issued it and when. `stamp: false` leaves the
+ * stamp off a paper the client keeps.
+ */
+function sheetFooter({ payment = false, reference = '', note = '', stamp = true } = {}) {
   const c = company;
   // Each item is its own box with its own direction. Run together as one
   // line, the Latin labels and account numbers were reordered by the bidi
@@ -287,9 +300,9 @@ function sheetFooter({ payment = false, reference = '', note = '' } = {}) {
 
   return `<footer class="doc-sheet__footer">
     ${lead}
-    <div class="doc-footer__stamp">
+    ${stamp ? `<div class="doc-footer__stamp">
       ${esc(note || 'صادر عن نظام إدارة لوما')}<br>${esc(formatDateTime(new Date()))}
-    </div>
+    </div>` : ''}
   </footer>`;
 }
 
@@ -305,6 +318,16 @@ function sheet(header, body, footer, { variant = '' } = {}) {
  */
 function salesManagerName() {
   return (company.signatories || []).find((s) => /المبيعات/.test(s?.role || ''))?.name || '';
+}
+
+/**
+ * The chief executive's name: the signatory whose role says so, or else the
+ * company's representative from the same settings, who signed as chief
+ * executive before the sales manager joined the contract.
+ */
+function executiveName() {
+  return (company.signatories || []).find((s) => /التنفيذي/.test(s?.role || ''))?.name
+    || company.representativeName || '';
 }
 
 function signatures(parties) {
@@ -574,6 +597,9 @@ const CYCLE_PAYMENT = {
  * what is delivered, what it costs, how it is paid, and the terms that keep
  * extras and the ad budget outside it. The contract's own figures, services
  * and client fill the blanks.
+ *
+ * The contract's notes are not printed: they are the team's own ("as agreed
+ * with …") and stay in the system, off the paper the client signs.
  */
 export function buildContractSheet(contract, { billingCycleLabel } = {}) {
   const c = company;
@@ -587,7 +613,11 @@ export function buildContractSheet(contract, { billingCycleLabel } = {}) {
       title: 'نطاق الخدمات الشهرية',
       date: contract.startDate,
       dateLabel: 'التاريخ',
-      party: { label: 'الطرف الثاني', name: contract.clientName }
+      // Both parties, the first on the right where the page starts.
+      party: [
+        { label: 'الطرف الأول', name: c.legalName || c.agencyName },
+        { label: 'الطرف الثاني', name: contract.clientName }
+      ]
     }),
     `
       <p class="doc-lead">
@@ -615,17 +645,16 @@ export function buildContractSheet(contract, { billingCycleLabel } = {}) {
 
       ${section('اعتماد العرض', `<p class="doc-lead">نأمل أن يحظى هذا العرض بقبولكم، ويسعدنا في ${esc(c.agencyName)} أن نكون شريكاً رقمياً لـ${esc(client)}، وأن نساهم في تعزيز حضورها على منصات التواصل الاجتماعي من خلال محتوى احترافي واستراتيجية تسويقية فعالة.</p>`)}
 
-      ${contract.notes ? `<p class="doc-lead"><strong>ملاحظات:</strong> ${esc(contract.notes)}</p>` : ''}
-
       <div class="doc-closing">
         <p class="doc-lead">وتفضلوا بقبول فائق الاحترام والتقدير.</p>
         ${signatures([
+          { role: 'المدير التنفيذي', name: executiveName() },
           { role: 'مدير المبيعات', name: salesManagerName() },
           { role: 'الطرف الثاني', name: contract.clientName }
         ])}
       </div>
     `,
-    sheetFooter(),
+    sheetFooter({ stamp: false }),
     // One page, like a quotation: the same tighter spacing, scoped to it.
     { variant: 'scope' }
   );

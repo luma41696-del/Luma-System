@@ -104,6 +104,12 @@
   margin-top: 28px;
 }
 .doc-party { min-width: 0; max-width: 360px; }
+/* A contract names both parties side by side, the first on the right. The
+   names are a size smaller than a lone party's so that the agency's legal
+   name and a client's both stay on one line beside the contract's title. */
+.doc-parties { display: flex; align-items: flex-start; gap: 24px; min-width: 0; }
+.doc-parties .doc-party { max-width: 220px; }
+.doc-parties .doc-party__name { font-size: 14px; }
 .doc-label {
   display: block;
   font-size: 10px;
