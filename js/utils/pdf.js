@@ -317,7 +317,8 @@ function sheet(header, body, footer, { variant = '' } = {}) {
  * by hand rather than under someone else's name.
  */
 function salesManagerName() {
-  return (company.signatories || []).find((s) => /المبيعات/.test(s?.role || ''))?.name || '';
+  // «مبيعات» without the article too: «مدير مبيعات» is how it is often typed.
+  return (company.signatories || []).find((s) => /مبيعات/.test(s?.role || ''))?.name || '';
 }
 
 /**
@@ -326,7 +327,7 @@ function salesManagerName() {
  * executive before the sales manager joined the contract.
  */
 function executiveName() {
-  return (company.signatories || []).find((s) => /التنفيذي/.test(s?.role || ''))?.name
+  return (company.signatories || []).find((s) => /تنفيذي/.test(s?.role || ''))?.name
     || company.representativeName || '';
 }
 
@@ -632,6 +633,9 @@ export function buildContractSheet(contract, { billingCycleLabel } = {}) {
         <p class="doc-lead" style="margin-bottom:0">
           <strong>${monthly ? 'القيمة الشهرية' : 'قيمة الباقة'}: ${esc(formatMinor(contract.value))}</strong>
         </p>
+        ${monthly && months ? `<p class="doc-lead" style="margin-bottom:0">
+          الإجمالي خلال ${esc(monthsPhrase(months))}: <strong>${esc(formatMinor(contract.value * months))}</strong>
+        </p>` : ''}
         <p class="doc-lead">تشمل جميع الخدمات المذكورة أعلاه وفق تفاصيل الباقة المتفق عليها.</p>`)}
 
       ${section('شروط الدفع', list([
