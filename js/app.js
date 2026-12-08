@@ -6,7 +6,9 @@
  */
 
 import { session, onSession, onSessionLost, requireAuth, signOutUser } from './auth.js';
-import { visibleNavItems, rolesLabel, ROLE_LABELS, can, canAny, isManager } from './permissions.js';
+import {
+  visibleNavItems, rolesLabel, ROLE_LABELS, can, canAny, isManager, departmentsLabel
+} from './permissions.js';
 import { startRouter, stopRouter, onRouteChange, navigate, ROUTES } from './router.js';
 import { initReader } from './ai-reader.js';
 import {
@@ -26,6 +28,7 @@ import { t, applyStaticI18n } from './utils/i18n.js';
 import { showBrowserNotification } from './utils/browser-notify.js';
 import { kindOf } from './utils/notification-kinds.js';
 import { THEME_META, getTheme, cycleTheme } from './utils/theme.js';
+import { initPwa, canOfferInstall, promptInstall } from './pwa.js';
 
 /* -------------------------------------------------------------- elements */
 
@@ -138,6 +141,7 @@ function wireNavTaps() {
   bootIcons();
   applyStaticI18n();
   initSound();
+  initPwa();
   if (!(await requireAuth())) {
     // Heading to the login page — let the intro go with this document.
     hideIntro();
@@ -193,9 +197,13 @@ function paintIdentity() {
   const roleText = profile.roles?.length
     ? rolesLabel(profile.roles)
     : ROLE_LABELS[session.claims?.role] || t('common.employee');
+  // The department leads: work is handed to departments now, so which one a
+  // person sits in is what tells them (and anyone looking) what lands on them.
+  const deptText = departmentsLabel(profile, '');
 
   $('#sidebar-name').textContent = name;
-  $('#sidebar-role').textContent = roleText;
+  $('#sidebar-role').textContent = deptText || roleText;
+  $('#sidebar-role').title = deptText ? `${deptText} — ${roleText}` : roleText;
   $('#topbar-name').textContent = name.split(' ')[0];
 
   $('#sidebar-avatar').innerHTML =
@@ -221,6 +229,12 @@ function buildNav() {
         <span class="nav-item__badge" data-badge="${attr(item.id)}" hidden></span>
       </a>`;
   }).join('');
+
+  // The phone's bottom bar: the team's tasks for whoever runs them, else one's own.
+  const teamTasks = can(session.claims, 'tasks.editAll') || can(session.claims, 'dashboard.viewCompany');
+  $('#bnav-tasks')?.setAttribute('href', teamTasks ? '#/tasks' : '#/my-tasks');
+  const tasksLabel = $('#bnav-tasks-label');
+  if (tasksLabel) tasksLabel.textContent = teamTasks ? 'المهام' : 'مهامي';
 
   // Contextual call-to-action under the nav.
   const cta = $('#sidebar-cta');
@@ -250,6 +264,13 @@ function onRouteChanged({ route, path }) {
   $$('.nav-item').forEach((node) => {
     node.classList.toggle('is-active', !!item && node.dataset.nav === item.id);
   });
+
+  // Bottom bar: which of its four places this page belongs to, if any.
+  const bnav = path === '/' ? 'home'
+    : (path.startsWith('/tasks') || path.startsWith('/my-tasks')) ? 'tasks'
+      : path.startsWith('/publishing') ? 'publishing' : null;
+  $$('.bottom-nav__item').forEach((node) => node.classList.toggle('is-active', node.dataset.bnav === bnav));
+  $('.topbar')?.classList.toggle('is-searching', false);
 
   const title = route?.titleKey ? t(route.titleKey) : (route?.title || t('app.brand'));
   $('#page-title').textContent = title;
@@ -300,6 +321,28 @@ function wireChrome() {
   });
   $('#drawer-backdrop').addEventListener('click', closeDrawer);
 
+  /* phone bottom bar ------------------------------------------------------ */
+  $('#bnav-more')?.addEventListener('click', () => {
+    shell.classList.add('is-drawer-open');
+    $('#drawer-backdrop').classList.add('is-open');
+  });
+  $('#bnav-add')?.addEventListener('click', () => openQuickTask({ personal: !can(session.claims, 'tasks.create') }));
+
+  /* phone search: the field takes over the bar while it is in use ---------- */
+  const topbar = $('.topbar');
+  $('#search-toggle')?.addEventListener('click', () => {
+    topbar.classList.add('is-searching');
+    $('#global-search').focus();
+  });
+  $('#global-search').addEventListener('blur', () => {
+    // Late, so a tap on a result lands before the field folds away.
+    setTimeout(() => {
+      if (document.activeElement !== $('#global-search') && $('#search-results').hidden) {
+        topbar.classList.toggle('is-searching', false);
+      }
+    }, 200);
+  });
+
   /* logout ---------------------------------------------------------------- */
   $('#logout-btn').addEventListener('click', doLogout);
 
@@ -328,6 +371,7 @@ function wireChrome() {
     }
     if (e.key === 'Escape') {
       $('#search-results').hidden = true;
+      $('.topbar')?.classList.toggle('is-searching', false);
       closeDrawer();
     }
   });
@@ -484,6 +528,7 @@ function openProfileMenu(anchor) {
     <a class="dropdown__item" href="#/my-tasks"><i data-lucide="check-square"></i> ${esc(t('profileMenu.myTasks'))}</a>
     <a class="dropdown__item" href="#/documents"><i data-lucide="file-text"></i> ${esc(t('profileMenu.myRequests'))}</a>
     <a class="dropdown__item" href="#/settings"><i data-lucide="settings"></i> ${esc(t('profileMenu.settings'))}</a>
+    ${canOfferInstall() ? '<button class="dropdown__item" data-act="install"><i data-lucide="smartphone"></i> تثبيت على الهاتف</button>' : ''}
     <div class="dropdown__sep"></div>
     <button class="dropdown__item" data-act="password"><i data-lucide="key-round"></i> ${esc(t('profileMenu.changePassword'))}</button>
     <button class="dropdown__item dropdown__item--danger" data-act="logout">
@@ -493,6 +538,7 @@ function openProfileMenu(anchor) {
       close();
       if (action === 'logout') doLogout();
       if (action === 'password') (await import('./settings.js')).openPasswordModal();
+      if (action === 'install') promptInstall();
     });
 }
 

@@ -37,7 +37,7 @@ export function series() {
  * it, which is how the family name was left behind when the app changed fonts
  * and every label quietly fell back to Arial.
  */
-const CHART_FONT = '"Cairo", "Segoe UI", Arial, sans-serif';
+const CHART_FONT = '"Tajawal", "Segoe UI", Arial, sans-serif';
 
 function baseOptions() {
   const p = palette();

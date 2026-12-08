@@ -62,7 +62,12 @@ const JOB_ROLES = [
   'photographer', 'video_editor', 'programmer', 'sales', 'accountant'
 ];
 
-const DEPARTMENTS = ['creative', 'tech', 'accounts', 'media', 'sales', 'admin'];
+// The current departments first; the three older names are still accepted so
+// a profile saved before the change keeps validating.
+const DEPARTMENTS = [
+  'design', 'editing', 'photography', 'accounts', 'it', 'sales', 'admin',
+  'creative', 'tech', 'media'
+];
 
 function permsToCodes(names = []) {
   return [...new Set(names.map((n) => PERMISSION_CODES[n]).filter(Boolean))];

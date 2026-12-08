@@ -25,6 +25,7 @@ const ROUTES = [
   { path: '/tasks',         title: 'مهام الفريق',          titleKey: 'route.allTasks',        module: () => import('./tasks.js'),            crumbs: [['المهام', '#/tasks']], crumbKeys: [['nav.tasksSection', '#/tasks']] },
   { path: '/tasks/:id',     title: 'تفاصيل المهمة',      titleKey: 'route.taskDetail',      module: () => import('./tasks.js'),            crumbs: [['المهام', '#/tasks']], crumbKeys: [['nav.tasksSection', '#/tasks']] },
   { path: '/calendar',      title: 'التقويم',            titleKey: 'route.calendar',        module: () => import('./calendar.js'),         crumbs: [] },
+  { path: '/publishing',    title: 'جدول النشر',         titleKey: 'route.publishing',      module: () => import('./publishing.js'),       crumbs: [] },
   { path: '/team',          title: 'الفريق',             titleKey: 'route.team',            module: () => import('./team.js'),             crumbs: [] },
   { path: '/employees',     title: 'الموظفون',           titleKey: 'route.employees',       module: () => import('./employees.js'),        perm: ['employees.view'], crumbs: [] },
   { path: '/employees/:id', title: 'ملف الموظف',         titleKey: 'route.employeeProfile', module: () => import('./employee-profile.js'), crumbs: [['الموظفون', '#/employees']], crumbKeys: [['nav.employees', '#/employees']] },

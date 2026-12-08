@@ -1215,6 +1215,238 @@ export function buildClientReportSheet(r) {
   );
 }
 
+/* --------------------------------------------------- package & schedule */
+
+/**
+ * A client's package for one month: what the contract promises, what was
+ * delivered against it and what is left — the page a client is sent to see
+ * that the month was kept.
+ *
+ * @param {object} r
+ * @param {string} r.clientName
+ * @param {string} r.monthLabel
+ * @param {string} [r.packageName]
+ * @param {Array<{label:string, quota:number, done:number}>} r.lines
+ * @param {Array<{date:string, type:string, title:string, detail:string, by:string}>} r.delivered
+ * @param {Array<{date:string, type:string, title:string}>} r.pending
+ * @param {string} [r.managerName]
+ */
+export function buildPackageReportSheet(r) {
+  const lines = r.lines || [];
+  const delivered = r.delivered || [];
+  const pending = r.pending || [];
+  const pct = (l) => (l.quota ? Math.min(100, Math.round((l.done / l.quota) * 100)) : 0);
+
+  return sheet(
+    sheetHeader({
+      title: 'تقرير الباقة الشهري',
+      dateLabel: 'تاريخ الإصدار',
+      meta: [['عن شهر', r.monthLabel]],
+      party: { label: 'مقدّم إلى', name: r.clientName, lines: [r.contactPerson, r.packageName] }
+    }),
+    `
+      <p class="doc-lead">
+        ملخّص ما نُفِّذ من باقة ${esc(r.clientName)} خلال شهر ${esc(r.monthLabel)}، مقارنةً بما تنصّ عليه الباقة.
+      </p>
+
+      <div class="doc-stats">
+        ${lines.map((l) => `
+          <div class="doc-stat">
+            <div class="doc-stat__value">${l.done}<span class="doc-stat__of"> / ${l.quota || '—'}</span></div>
+            <div class="doc-stat__label">${esc(l.label)}</div>
+          </div>`).join('')}
+      </div>
+
+      ${section('الباقة مقابل المنجز', `
+        <table class="doc-table">
+          <thead><tr><th>البند</th><th class="num">في الباقة</th><th class="num">المنجز</th>
+            <th class="num">المتبقي</th><th class="num">نسبة الإنجاز</th></tr></thead>
+          <tbody>${lines.map((l) => `
+            <tr>
+              <td>${esc(l.label)}</td>
+              <td class="num">${l.quota || '—'}</td>
+              <td class="num">${l.done}</td>
+              <td class="num">${l.quota ? Math.max(0, l.quota - l.done) : '—'}</td>
+              <td class="num">${l.quota ? `${pct(l)}%` : '—'}</td>
+            </tr>`).join('')}
+          </tbody>
+        </table>`)}
+
+      ${section('ما تم إنجازه', delivered.length ? `
+        <table class="doc-table">
+          <thead><tr><th class="doc-date">التاريخ</th><th>النوع</th><th>العمل</th><th>التفاصيل</th><th>المنفّذ</th></tr></thead>
+          <tbody>${delivered.map((d) => `
+            <tr>
+              <td class="doc-date">${esc(d.date)}</td>
+              <td>${esc(d.type)}</td>
+              <td>${esc(d.title)}</td>
+              <td>${esc(d.detail || '—')}</td>
+              <td>${esc(d.by || '—')}</td>
+            </tr>`).join('')}
+          </tbody>
+        </table>` : '<div class="doc-box">لم يُسجَّل عمل منجز لهذا الشهر بعد.</div>')}
+
+      ${pending.length ? section('لم يتم بعد', list(pending.map((p) =>
+        `${p.type} — ${p.title}${p.date ? ` (الموعد ${p.date})` : ''}`))) : ''}
+
+      ${signatures([
+        { role: 'مدير الحساب', name: r.managerName || '' },
+        { role: 'العميل', name: r.clientName }
+      ])}
+    `,
+    sheetFooter({ stamp: false })
+  );
+}
+
+/**
+ * A client's publishing schedule for a month: one row per planned publish,
+ * in date order, for the client to see and approve what goes out when.
+ *
+ * @param {object} r
+ * @param {string} r.clientName
+ * @param {string} r.monthLabel
+ * @param {Array<{date:string, day:string, content:string, platforms:string, status:string}>} r.rows
+ */
+export function buildPublishingScheduleSheet(r) {
+  const rows = r.rows || [];
+  return sheet(
+    sheetHeader({
+      title: 'جدول النشر',
+      dateLabel: 'تاريخ الإصدار',
+      meta: [['عن شهر', r.monthLabel]],
+      party: { label: 'العميل', name: r.clientName || 'كل العملاء', lines: [] }
+    }),
+    `
+      ${rows.length ? `
+        <table class="doc-table doc-table--schedule">
+          <thead><tr><th class="doc-date">التاريخ</th><th>اليوم</th>${r.showClient ? '<th>العميل</th>' : ''}
+            <th>المحتوى</th><th>المنصات</th><th>الحالة</th></tr></thead>
+          <tbody>${rows.map((row) => `
+            <tr>
+              <td class="doc-date">${esc(row.date)}</td>
+              <td>${esc(row.day)}</td>
+              ${r.showClient ? `<td>${esc(row.client || '—')}</td>` : ''}
+              <td>${esc(row.content)}</td>
+              <td>${esc(row.platforms || '—')}</td>
+              <td>${esc(row.status)}</td>
+            </tr>`).join('')}
+          </tbody>
+        </table>` : '<div class="doc-box">لا يوجد نشر مجدول لهذا الشهر.</div>'}
+
+      <p class="doc-lead" style="margin-top:18px">
+        مواعيد النشر تقريبية وقد تتغيّر بالاتفاق. يُرجى مراجعة الجدول وإبلاغ مدير الحساب بأي ملاحظات.
+      </p>
+    `,
+    sheetFooter({ stamp: false })
+  );
+}
+
+/* ---------------------------------------------------------- payroll paper */
+
+/**
+ * سند استلام راتب — an employee's signed receipt for one month's pay.
+ *
+ * Laid out to fit one A4 page: who, which month, every addition and every
+ * deduction (advances among them, so an advance being recovered is on the
+ * paper the employee signs), the net in figures and in words, how it was
+ * paid, and two signatures.
+ *
+ * Amounts are dinars (numbers, not minor units). A blank amount prints as 0;
+ * a blank name or ID prints as a line to write on.
+ */
+export function buildSalaryReceiptSheet(d) {
+  const n = (v) => Math.max(0, Number(v) || 0);
+  const money = (v) => n(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+  const additions = [
+    ['بدل بنزين / مواصلات', d.transport],
+    ['مكافأة / حافز', d.bonus],
+    ['ساعات عمل إضافية', d.overtime],
+    ['بدلات أخرى', d.otherAllowances]
+  ];
+  const deductions = [
+    ['السلف المستقطعة', d.advances],
+    ['غياب', d.absence],
+    ['خصم الضمان الاجتماعي', d.socialSecurity],
+    ['خصومات أخرى', d.otherDeductions]
+  ];
+  const gross = n(d.basic) + additions.reduce((s, [, v]) => s + n(v), 0);
+  const deducted = deductions.reduce((s, [, v]) => s + n(v), 0);
+  const net = Math.max(0, gross - deducted);
+  const words = d.netWords || '';
+
+  const amountRows = (rows) => rows.map(([label, value]) => `
+    <tr><td>${esc(label)}</td><td class="num">${money(value)}</td></tr>`).join('');
+
+  return sheet(
+    sheetHeader({
+      title: 'سند استلام راتب',
+      number: d.number || '',
+      dateLabel: 'تاريخ الاستلام',
+      date: d.receivedOn || new Date(),
+      meta: [['عن شهر', d.monthLabel]],
+      party: { label: 'الموظف', name: d.employeeName || '', lines: [d.jobTitle] }
+    }),
+    `
+      <p class="doc-lead doc-lead--tight">
+        أقرّ أنا الموظف/ة ${inlineFill(d.employeeName, '12em')}، الرقم الوطني ${inlineFill(d.nationalId, '9em')}،
+        المسمى الوظيفي ${inlineFill(d.jobTitle, '9em')}، بأنني استلمت من ${esc(company.legalName || company.agencyName)}
+        راتبي المستحق عن شهر ${inlineFill(d.monthLabel, '7em')} وفق التفصيل التالي:
+      </p>
+
+      <div class="doc-pay">
+        <table class="doc-table doc-table--compact">
+          <thead><tr><th>الاستحقاقات</th><th class="num">المبلغ (د.أ)</th></tr></thead>
+          <tbody>
+            <tr><td><strong>الراتب الأساسي</strong></td><td class="num"><strong>${money(d.basic)}</strong></td></tr>
+            ${amountRows(additions)}
+            <tr class="doc-table__sum"><td>إجمالي الاستحقاقات</td><td class="num">${money(gross)}</td></tr>
+          </tbody>
+        </table>
+        <table class="doc-table doc-table--compact">
+          <thead><tr><th>الاقتطاعات</th><th class="num">المبلغ (د.أ)</th></tr></thead>
+          <tbody>
+            ${amountRows(deductions)}
+            <tr class="doc-table__sum"><td>إجمالي الاقتطاعات</td><td class="num">${money(deducted)}</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="doc-net">
+        <div class="doc-net__label">صافي المبلغ المستلم</div>
+        <div class="doc-net__value">${money(net)} <span>دينار أردني</span></div>
+      </div>
+      <div class="doc-fill doc-fill--full">
+        <span class="doc-fill__k">المبلغ كتابةً</span>
+        <span class="doc-fill__v">${esc(words ? `${words} فقط لا غير` : '')}</span>
+      </div>
+
+      ${d.advanceNote ? `<div class="doc-box doc-box--note">${esc(d.advanceNote)}</div>` : ''}
+
+      <div class="doc-fill doc-fill--full">
+        <span class="doc-fill__k">طريقة تسليم الراتب</span>
+        <span class="doc-checks">
+          ${checkBox('نقداً', d.method === 'cash')}
+          ${checkBox('تحويل بنكي', d.method === 'bank')}
+          ${checkBox('كليك CliQ', d.method === 'cliq')}
+        </span>
+      </div>
+
+      <p class="doc-lead doc-lead--tight">
+        <strong>إقرار بالاستلام:</strong> أقرّ بأنني استلمت المبلغ المذكور أعلاه كاملاً، وأنه لا يوجد لي أي مستحقات
+        أخرى عن الشهر المذكور سوى ما ورد في هذا السند.
+      </p>
+
+      ${signatures([
+        { role: 'الموظف', name: d.employeeName || '' },
+        { role: 'المسؤول', name: d.issuerName || '' }
+      ])}
+    `,
+    sheetFooter(),
+    { variant: 'receipt' }
+  );
+}
+
 /* ---------------------------------------------------------- rendering */
 
 function stage(html) {
@@ -1385,7 +1617,7 @@ export function printSheet(html) {
   // a page with no margin, and the browser has nowhere to put them. The same
   // holds for the monthly scope of services, which is one sheet too.
   let pageStyle = null;
-  if (host.querySelector('.doc-sheet--quote, .doc-sheet--scope')) {
+  if (host.querySelector('.doc-sheet--quote, .doc-sheet--scope, .doc-sheet--receipt')) {
     pageStyle = document.createElement('style');
     pageStyle.textContent = '@page { size: A4; margin: 0; }';
     document.head.append(pageStyle);

@@ -23,14 +23,94 @@ export const JOB_ROLES = {
   accountant:       { ar: 'محاسب',       en: 'Accountant',       color: 'var(--success)' }
 };
 
-export const DEPARTMENTS = {
-  creative:  'القسم الإبداعي',
-  tech:      'القسم التقني',
-  accounts:  'إدارة الحسابات',
-  media:     'الإنتاج والتصوير',
-  sales:     'المبيعات',
-  admin:     'الإدارة'
+/**
+ * The agency's departments. Work is handed to a department, not to a person:
+ * a post goes to design, a cut to editing, a shoot to photography and a
+ * publish to account management, and whoever in that department does it is
+ * recorded when it is finished.
+ *
+ * Someone can sit in more than one (a designer who also does IT), so a user
+ * carries a `departments` array. The colour is the department's own and
+ * matches the task type it receives (see WORK_TYPES in task-model.js).
+ */
+export const DEPARTMENT_META = {
+  design:      { ar: 'قسم التصميم',    short: 'التصميم',        color: '#EF4444', icon: 'palette' },
+  editing:     { ar: 'قسم المونتاج',   short: 'المونتاج',       color: '#8B5CF6', icon: 'clapperboard' },
+  photography: { ar: 'قسم التصوير',    short: 'التصوير',        color: '#EAB308', icon: 'camera' },
+  accounts:    { ar: 'إدارة الحسابات', short: 'إدارة الحسابات', color: '#22C55E', icon: 'at-sign' },
+  it:          { ar: 'قسم IT',         short: 'IT',             color: '#3B82F6', icon: 'cpu' },
+  sales:       { ar: 'المبيعات',       short: 'المبيعات',       color: '#06B6D4', icon: 'handshake' },
+  admin:       { ar: 'الإدارة',        short: 'الإدارة',        color: '#94A3B8', icon: 'building-2' }
 };
+
+/** key -> Arabic name, the shape every select and badge already reads. */
+export const DEPARTMENTS = Object.fromEntries(
+  Object.entries(DEPARTMENT_META).map(([key, meta]) => [key, meta.ar])
+);
+
+/** The departments a task can be handed to — the ones that produce work. */
+export const WORK_DEPARTMENTS = ['design', 'editing', 'photography', 'accounts', 'it'];
+
+/**
+ * Before departments were a list, everyone had one of six coarse ones. Those
+ * still sit on older profiles, so they are read through this map rather than
+ * migrated: nothing in the database has to change for the new names to show.
+ */
+const LEGACY_DEPARTMENTS = { creative: 'design', tech: 'it', media: 'photography' };
+
+/** A job title implies its department when the profile names none. */
+const ROLE_DEPARTMENT = {
+  graphic_designer: 'design',
+  video_editor: 'editing',
+  photographer: 'photography',
+  account_manager: 'accounts',
+  it: 'it',
+  programmer: 'it',
+  sales: 'sales',
+  accountant: 'admin'
+};
+
+/**
+ * The departments a person belongs to.
+ *
+ * An explicit `departments` list wins. Without one, the job titles decide —
+ * they are the more specific record — and the old single `department` is
+ * the fallback for someone with no title that maps.
+ */
+export function departmentsOf(user = {}) {
+  if (Array.isArray(user.departments) && user.departments.length) {
+    return user.departments.filter((key) => DEPARTMENT_META[key]);
+  }
+  const found = new Set();
+  for (const role of user.roles || []) {
+    if (ROLE_DEPARTMENT[role]) found.add(ROLE_DEPARTMENT[role]);
+  }
+  if (!found.size) {
+    const legacy = LEGACY_DEPARTMENTS[user.department] || user.department;
+    if (DEPARTMENT_META[legacy]) found.add(legacy);
+  }
+  return [...found];
+}
+
+/** "قسم التصميم + قسم IT", or the fallback when there is none. */
+export function departmentsLabel(user = {}, fallback = '—') {
+  const keys = departmentsOf(user);
+  return keys.length ? keys.map((key) => DEPARTMENT_META[key].ar).join(' + ') : fallback;
+}
+
+/** Everyone active in a department, for handing a task to it. */
+export function membersOf(department, directory = []) {
+  return directory.filter((user) =>
+    user.status !== 'disabled' && departmentsOf(user).includes(department));
+}
+
+/** A small coloured badge naming a department. Labels are fixed strings. */
+export function departmentBadge(key, { short = false } = {}) {
+  const meta = DEPARTMENT_META[key];
+  if (!meta) return '';
+  return `<span class="dept-badge" style="--dept:${meta.color}">`
+    + `<span class="dept-badge__dot"></span>${short ? meta.short : meta.ar}</span>`;
+}
 
 /* ----------------------------------------------------------- permissions */
 
@@ -248,6 +328,7 @@ export const NAV_ITEMS = [
     perm: ['tasks.ai'] },
   { id: 'my-tasks',    route: '#/my-tasks',   labelKey: 'nav.myTasks',     icon: 'check-square' },
   { id: 'calendar',    route: '#/calendar',   labelKey: 'nav.calendar',    icon: 'calendar-days' },
+  { id: 'publishing',  route: '#/publishing', labelKey: 'nav.publishing',  icon: 'calendar-range' },
   { id: 'team',        route: '#/team',       labelKey: 'nav.team',        icon: 'users' },
   { id: 'employees',   route: '#/employees',  labelKey: 'nav.employees',   icon: 'id-card',
     perm: ['employees.view'] },

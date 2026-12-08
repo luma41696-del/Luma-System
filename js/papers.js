@@ -12,20 +12,22 @@
  */
 
 import { session } from './auth.js';
-import { can } from './permissions.js';
+import { can, JOB_ROLES } from './permissions.js';
 import {
   $, esc, attr, refreshIcons, render as mount, emptyState, setBusy, on
 } from './utils/dom.js';
 import { toastSuccess, toastError, reportError } from './utils/toast.js';
 import { openModal, confirmDialog } from './utils/modal.js';
 import {
-  col, query, orderBy, limit, onSnapshot, getOne, getMany, getDirectory, callFn
+  col, query, where, orderBy, limit, onSnapshot, getOne, getMany, getDirectory, callFn
 } from './utils/api.js';
-import { formatMinor, toDateInput } from './utils/format.js';
+import { formatMinor, toDateInput, AR_MONTHS, dayKey } from './utils/format.js';
+import { dinarsInWords } from './utils/arabic-words.js';
 import { clientTasksQuery } from './utils/task-model.js';
 import {
   buildInvoiceSheet, buildContractSheet, buildQuoteSheet, buildTerminationSheet,
-  buildTrainingCertificateSheet, buildJobApplicationSheet, primeCompanyProfile, downloadPdf, printSheet
+  buildTrainingCertificateSheet, buildJobApplicationSheet, buildSalaryReceiptSheet,
+  primeCompanyProfile, downloadPdf, printSheet
 } from './utils/pdf.js';
 import {
   openQuoteModal, openContractModal, openInvoiceModal, READY_QUOTE,
@@ -42,6 +44,7 @@ export async function renderPapers(container, ctx) {
   const canFinance = can(session.claims, 'finance.view');
   const canManage = can(session.claims, 'finance.manage');
   const canEmployment = can(session.claims, 'employees.edit');
+  const canPayslip = canEmployment || can(session.claims, 'finance.payroll');
   const canReport = can(session.claims, 'clients.view');
   const canDelete = can(session.claims, 'papers.delete');
   const canRequests = can(session.claims, 'documents.view');
@@ -61,6 +64,8 @@ export async function renderPapers(container, ctx) {
       text: 'يُعبّأ من بيانات الموظف، ويُطبع أو يُصدَّر PDF.' },
     canEmployment && { key: 'termination', icon: 'user-x', title: 'كتاب إنهاء خدمات',
       text: 'إشعار لموظف بإنهاء خدماته، مع تاريخ اعتبار الإنهاء.' },
+    canPayslip && { key: 'salary-receipt', icon: 'wallet', title: 'سند استلام راتب',
+      text: 'الراتب والبدلات والسلف المستقطعة على ورقة واحدة يوقّعها الموظف.' },
     canEmployment && { key: 'certificate', icon: 'award', title: 'شهادة إتمام تدريب',
       text: 'شهادة لمتدرّب بمحاور البرنامج وساعاته وفترته.' },
     canEmployment && { key: 'job-application', icon: 'clipboard-list', title: 'نموذج طلب توظيف',
@@ -163,6 +168,8 @@ export async function renderPapers(container, ctx) {
         file: 'luma-termination'
       });
     }
+
+    if (key === 'salary-receipt') return openSalaryReceipt(directory);
 
     if (key === 'certificate') {
       return openFillPaper({
@@ -395,6 +402,236 @@ export async function renderPapers(container, ctx) {
     unsubs.forEach((fn) => { try { fn(); } catch {} });
   }
   return teardown;
+}
+
+/* -------------------------------------------------------- salary receipt */
+
+const RECEIPT_ADDITIONS = [
+  ['basic', 'الراتب الأساسي'],
+  ['transport', 'بدل بنزين / مواصلات'],
+  ['bonus', 'مكافأة / عمولة'],
+  ['overtime', 'ساعات إضافية'],
+  ['otherAllowances', 'بدلات أخرى']
+];
+const RECEIPT_DEDUCTIONS = [
+  ['advances', 'السلف المستقطعة'],
+  ['absence', 'غياب'],
+  ['socialSecurity', 'الضمان الاجتماعي'],
+  ['otherDeductions', 'خصومات أخرى']
+];
+
+const monthName = (key) => {
+  const [y, m] = String(key || '').split('-').map(Number);
+  return y && m ? `${AR_MONTHS[m - 1]} ${y}` : '';
+};
+
+/**
+ * سند استلام راتب — filled from the month's payroll sheet when there is one
+ * (and the person may read it), else from the salary on file. Every amount
+ * stays editable; the net and its words follow the figures until someone
+ * writes the words themselves. Nothing is saved: it is a paper to print and
+ * sign.
+ */
+function openSalaryReceipt(directory) {
+  const staff = directory
+    .filter((u) => u.status !== 'disabled')
+    .sort((a, b) => (a.displayName || '').localeCompare(b.displayName || '', 'ar'));
+  if (!staff.length) { toastError('لا يوجد موظفون بعد.'); return; }
+
+  const money = (id, label) => `
+    <div class="field">
+      <label class="field__label" for="sr-${id}">${esc(label)}</label>
+      <input class="input ltr" id="sr-${id}" type="number" min="0" step="0.01" placeholder="0">
+    </div>`;
+
+  openModal({
+    title: 'سند استلام راتب',
+    size: 'lg',
+    bodyHTML: `
+      <div class="form-grid">
+        <div class="field">
+          <label class="field__label" for="sr-emp">الموظف</label>
+          <select class="select" id="sr-emp">
+            ${staff.map((u) => `<option value="${attr(u.id)}">${esc(u.displayName || u.username || u.id)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="field">
+          <label class="field__label" for="sr-month">عن شهر</label>
+          <input class="input ltr" id="sr-month" type="month" value="${attr(dayKey().slice(0, 7))}">
+        </div>
+        <div class="field">
+          <label class="field__label" for="sr-job">المسمى الوظيفي</label>
+          <input class="input" id="sr-job" maxlength="120">
+        </div>
+        <div class="field">
+          <label class="field__label" for="sr-nid">الرقم الوطني</label>
+          <input class="input ltr" id="sr-nid" maxlength="20" placeholder="يُترك فارغاً ليُكتب باليد">
+        </div>
+      </div>
+
+      <div class="sr-source fs-xs text-muted mt-2" id="sr-source"></div>
+
+      <div class="sr-cols mt-3">
+        <div class="sr-col">
+          <div class="sr-col__head sr-col__head--plus"><i data-lucide="plus-circle"></i> الاستحقاقات</div>
+          ${RECEIPT_ADDITIONS.map(([id, label]) => money(id, label)).join('')}
+        </div>
+        <div class="sr-col">
+          <div class="sr-col__head sr-col__head--minus"><i data-lucide="minus-circle"></i> الاقتطاعات</div>
+          ${RECEIPT_DEDUCTIONS.map(([id, label]) => money(id, label)).join('')}
+        </div>
+      </div>
+
+      <div class="sr-net mt-3">
+        <span>صافي المبلغ المستلم</span>
+        <strong class="num" id="sr-net">0.00</strong> <small>د.أ</small>
+      </div>
+
+      <div class="form-grid mt-3">
+        <div class="field field--full">
+          <label class="field__label" for="sr-words">المبلغ كتابةً</label>
+          <input class="input" id="sr-words" maxlength="200">
+        </div>
+        <div class="field field--full">
+          <label class="field__label" for="sr-note">ملاحظة السلف (تظهر في السند)</label>
+          <textarea class="textarea" id="sr-note" rows="2" maxlength="400"></textarea>
+        </div>
+        <div class="field">
+          <label class="field__label" for="sr-method">طريقة التسليم</label>
+          <select class="select" id="sr-method">
+            <option value="cash">نقداً</option>
+            <option value="bank">تحويل بنكي</option>
+            <option value="cliq">كليك CliQ</option>
+          </select>
+        </div>
+        <div class="field">
+          <label class="field__label" for="sr-date">تاريخ الاستلام</label>
+          <input class="input" id="sr-date" type="date" value="${attr(toDateInput(new Date()))}">
+        </div>
+        <div class="field">
+          <label class="field__label" for="sr-no">رقم السند (اختياري)</label>
+          <input class="input ltr" id="sr-no" maxlength="30">
+        </div>
+        <div class="field">
+          <label class="field__label" for="sr-issuer">المسؤول عن التسليم</label>
+          <input class="input" id="sr-issuer" maxlength="120" value="${attr(session.profile?.displayName || '')}">
+        </div>
+      </div>`,
+    footerHTML: `
+      <button class="btn btn--ghost" data-modal-close>إغلاق</button>
+      <button class="btn btn--secondary" id="sr-print"><i data-lucide="printer"></i> طباعة</button>
+      <button class="btn btn--primary" id="sr-pdf"><i data-lucide="file-down"></i> تنزيل PDF</button>`,
+    onMount: (api) => {
+      refreshIcons(api.root);
+      const num = (id) => Math.max(0, Number(api.$(`#sr-${id}`).value) || 0);
+      const set = (id, v) => { api.$(`#sr-${id}`).value = v ? String(Math.round(v * 100) / 100) : ''; };
+
+      let wordsTouched = false;
+      api.$('#sr-words').addEventListener('input', () => { wordsTouched = true; });
+
+      const netNow = () => Math.max(0,
+        RECEIPT_ADDITIONS.reduce((s, [id]) => s + num(id), 0)
+        - RECEIPT_DEDUCTIONS.reduce((s, [id]) => s + num(id), 0));
+      const refresh = () => {
+        const net = netNow();
+        api.$('#sr-net').textContent = net.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        if (!wordsTouched) api.$('#sr-words').value = net > 0 ? dinarsInWords(net) : '';
+      };
+      [...RECEIPT_ADDITIONS, ...RECEIPT_DEDUCTIONS].forEach(([id]) =>
+        api.$(`#sr-${id}`).addEventListener('input', refresh));
+
+      // Fill from the payroll sheet for the month, else from the salary on file.
+      let loadSeq = 0;
+      async function prefill() {
+        const seq = ++loadSeq;
+        const uid = api.$('#sr-emp').value;
+        const month = api.$('#sr-month').value;
+        const person = staff.find((u) => u.id === uid);
+        api.$('#sr-job').value = (person?.roles || []).map((r) => JOB_ROLES[r]?.ar || r).join(' / ') || person?.jobTitle || '';
+        [...RECEIPT_ADDITIONS, ...RECEIPT_DEDUCTIONS].forEach(([id]) => set(id, 0));
+        api.$('#sr-note').value = '';
+        const source = api.$('#sr-source');
+        source.textContent = 'جارٍ جلب بيانات الراتب…';
+
+        let line = null;
+        let run = null;
+        if (can(session.claims, 'finance.payroll') && /^\d{4}-\d{2}$/.test(month)) {
+          const runs = await getMany(query(col('payrollRuns'), where('period', '==', month), limit(3))).catch(() => []);
+          run = runs.find((r) => r.status === 'paid') || runs.find((r) => r.status === 'approved') || runs[0] || null;
+          if (run) line = await getOne('payrollRuns', run.id, 'lines', uid).catch(() => null);
+        }
+        if (seq !== loadSeq) return;
+
+        if (line) {
+          const d = (v) => (Number(v) || 0) / 100;
+          set('basic', d(line.baseSalary));
+          set('otherAllowances', d(line.allowances));
+          set('bonus', d(line.commission));
+          set('overtime', d(line.overtime));
+          set('advances', d(line.advanceDeduction));
+          set('otherDeductions', d(line.otherDeductions));
+          source.textContent = `عُبّئ من كشف الرواتب ${run.payrollNo || ''} لشهر ${monthName(month)}. عدّل ما يلزم قبل الطباعة.`;
+
+          // The advance being recovered, with what is left of it, on the paper
+          // the employee signs.
+          const refs = line.advanceRefs || [];
+          if (refs.length) {
+            const notes = await Promise.all(refs.map(async (r) => {
+              const req = await getOne('requests', r.requestId).catch(() => null);
+              const due = (r.amount || 0) / 100;
+              if (!req) return `قسط سلفة بقيمة ${due.toFixed(2)} د.أ`;
+              const total = Number(req.amount) || 0;
+              const recovered = (req.recoveredAmount || 0) / 100;
+              const left = Math.max(0, total - recovered - (run.status === 'draft' ? due : 0));
+              return `سلفة بقيمة ${total.toFixed(2)} د.أ: استُقطع منها ${due.toFixed(2)} د.أ هذا الشهر، والمتبقي ${left.toFixed(2)} د.أ`;
+            }));
+            if (seq === loadSeq) api.$('#sr-note').value = notes.join('\n');
+          }
+        } else if (can(session.claims, 'employees.viewSalary')) {
+          const salary = await getOne('users', uid, 'private', 'salary').catch(() => null);
+          if (seq !== loadSeq) return;
+          set('basic', Number(salary?.amount) || 0);
+          set('otherAllowances', Number(salary?.allowances) || 0);
+          source.textContent = salary
+            ? 'عُبّئ من الراتب المسجّل للموظف — لا يوجد كشف رواتب لهذا الشهر. أضف السلف والخصومات إن وُجدت.'
+            : 'لا يوجد راتب مسجّل لهذا الموظف — أدخل المبالغ يدوياً.';
+        } else {
+          source.textContent = 'أدخل المبالغ يدوياً.';
+        }
+        refresh();
+      }
+      api.$('#sr-emp').addEventListener('change', prefill);
+      api.$('#sr-month').addEventListener('change', prefill);
+      prefill();
+
+      const sheetNow = async () => {
+        await primeCompanyProfile();
+        const v = (id) => api.$(`#sr-${id}`).value.trim();
+        const person = staff.find((u) => u.id === v('emp'));
+        return buildSalaryReceiptSheet({
+          number: v('no'),
+          employeeName: person?.displayName || '',
+          nationalId: v('nid'),
+          jobTitle: v('job'),
+          monthLabel: monthName(v('month')),
+          receivedOn: v('date') || new Date(),
+          ...Object.fromEntries([...RECEIPT_ADDITIONS, ...RECEIPT_DEDUCTIONS].map(([id]) => [id, num(id)])),
+          netWords: v('words'),
+          advanceNote: v('note'),
+          method: v('method'),
+          issuerName: v('issuer')
+        });
+      };
+      const run = (buttonId, action) => async () => {
+        const button = api.$(buttonId);
+        setBusy(button, true);
+        try { await action(); } catch (err) { reportError(err, 'salary-receipt'); } finally { setBusy(button, false); }
+      };
+      api.$('#sr-print').addEventListener('click', run('#sr-print', async () => printSheet(await sheetNow())));
+      api.$('#sr-pdf').addEventListener('click', run('#sr-pdf', async () =>
+        downloadPdf(await sheetNow(), `luma-salary-receipt-${api.$('#sr-month').value || 'month'}`)));
+    }
+  });
 }
 
 /** The topics the company's training certificate lists by default. */

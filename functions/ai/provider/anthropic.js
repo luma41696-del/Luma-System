@@ -117,8 +117,9 @@ class AnthropicProvider {
       ? [
         { type: 'text', text: question },
         // Claude takes a URL source directly, so the image never has to be
-        // pulled through this function and re-encoded.
-        ...images.map((url) => ({ type: 'image', source: { type: 'url', url } }))
+        // pulled through this function and re-encoded. A data: URL (an
+        // upload read once and not kept in storage) goes in as base64.
+        ...images.map((url) => ({ type: 'image', source: imageSource(url) }))
       ]
       : question;
 
@@ -224,6 +225,14 @@ class AnthropicProvider {
 }
 
 /** The shared flat tool shape → Claude's `input_schema` form. */
+/** A URL source, or base64 for a data: URL. */
+function imageSource(url) {
+  const match = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i.exec(String(url));
+  return match
+    ? { type: 'base64', media_type: match[1].toLowerCase(), data: match[2] }
+    : { type: 'url', url };
+}
+
 function toAnthropicTool(definition) {
   return {
     name: definition.name,

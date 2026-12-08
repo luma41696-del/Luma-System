@@ -20,7 +20,8 @@ import {
   getDirectory, addDoc, updateDoc, deleteDoc, callFn, ts
 } from './utils/api.js';
 import {
-  summarize, sortTasks, isOverdue, isOpen, TASK_STATUSES, WORK_TYPES, clientTasksQuery, watchTasks
+  summarize, sortTasks, isOverdue, isOpen, TASK_STATUSES, WORK_TYPES, clientTasksQuery, watchTasks,
+  outputOf, sumOutput
 } from './utils/task-model.js';
 import {
   formatDate, formatDateTime, timeAgo, formatBytes, toMillis, AR_MONTHS
@@ -33,6 +34,9 @@ import { uploadFile, pickFiles, paths, deleteFile } from './utils/upload.js';
 import { uploadsEnabled, uploadsDisabledNotice } from './features.js';
 import { doughnutChart, barChart, destroyAllCharts } from './utils/charts.js';
 import { openClientModal, SERVICES, PLATFORMS } from './clients.js';
+import {
+  packageTab, packageMini, scheduleTab, insightsTab, thisMonth
+} from './client-work.js';
 
 export async function render(container, ctx) {
   const clientId = ctx.params.id;
@@ -40,6 +44,9 @@ export async function render(container, ctx) {
   let client = null;
   let tasks = [];
   let activeTab = ctx.query.tab || 'overview';
+  // The month the package and schedule tabs are looking at; kept across the
+  // repaints a live task update causes, so the page does not jump back.
+  const workState = { month: thisMonth(), pipeline: false };
 
   container.innerHTML = `<div class="page__inner" id="client-root">
     <div class="skeleton" style="height:160px;border-radius:var(--radius-lg)"></div></div>`;
@@ -120,6 +127,10 @@ export async function render(container, ctx) {
 
       <div class="tabs mt-4" id="client-tabs">
         <button class="tab" data-tab="overview"><i data-lucide="layout-dashboard"></i> نظرة عامة</button>
+        <button class="tab" data-tab="package"><i data-lucide="package"></i> الباقة</button>
+        <button class="tab" data-tab="schedule"><i data-lucide="calendar-range"></i> جدول النشر</button>
+        <button class="tab" data-tab="insights"><i data-lucide="trending-up"></i> نمو الصفحات
+          ${client.insightsMonth !== thisMonth() ? '<span class="tab__dot" title="لم تُحدَّث بيانات هذا الشهر"></span>' : ''}</button>
         <button class="tab" data-tab="contact"><i data-lucide="contact"></i> معلومات التواصل</button>
         <button class="tab" data-tab="social"><i data-lucide="share-2"></i> الحسابات</button>
         ${can(session.claims, 'clients.viewCredentials')
@@ -155,6 +166,9 @@ export async function render(container, ctx) {
     destroyAllCharts();
 
     if (activeTab === 'overview') overviewTab(host, client, stats, tasks, people);
+    else if (activeTab === 'package') packageTab(host, client, tasks, people, workState, () => paintTab(stats));
+    else if (activeTab === 'schedule') scheduleTab(host, client, tasks, workState, () => paintTab(stats));
+    else if (activeTab === 'insights') insightsTab(host, client, unsubs);
     else if (activeTab === 'contact') contactTab(host, client);
     else if (activeTab === 'social') socialTab(host, client, unsubs, people);
     else if (activeTab === 'vault') vaultTab(host, client);
@@ -163,6 +177,10 @@ export async function render(container, ctx) {
     else if (activeTab === 'activity') activityTab(host, client, unsubs, people);
 
     refreshIcons(host);
+    host.querySelector('[data-goto-tab]')?.addEventListener('click', (e) => {
+      activeTab = e.currentTarget.dataset.gotoTab;
+      paintTab(stats);
+    });
   }
 
   return () => {
@@ -187,6 +205,8 @@ function overviewTab(host, client, stats, tasks, people) {
       ${stat('loader', 'info', stats.open, 'قيد التنفيذ / متبقية')}
       ${stat('alert-triangle', 'danger', stats.overdue, 'متأخرة')}
     </div>
+
+    ${packageMini(client, tasks)}
 
     <div class="grid grid-2 mt-4">
       <div class="card">
@@ -955,11 +975,19 @@ export function openMonthlyReport(client, tasks, people) {
         const key = `${period.year}-${String(period.month).padStart(2, '0')}`;
         const done = doneIn(period);
 
+        // What each finished task produced, in the words the client counts in.
         const output = (t) => {
-          if (t.workType === 'design' && t.imageCount) return `${t.imageCount} تصميم`;
-          if (t.workType === 'video' && t.videoCount) return `${t.videoCount} فيديو`;
+          const o = outputOf(t);
+          if (t.workType === 'publish') {
+            return [o.posts && `${o.posts} بوست`, o.images && `${o.images} صورة`, o.videos && `${o.videos} فيديو`]
+              .filter(Boolean).join(' · ');
+          }
+          if (o.designs) return `${o.designs} تصميم`;
+          if (o.edits) return `${o.edits} فيديو`;
+          if (o.shoots) return o.shoots > 1 ? `${o.shoots} جلسات تصوير` : 'جلسة تصوير';
           return '';
         };
+        const totals = sumOutput(done);
 
         let ads = [];
         if (canFinance && api.$('#mr-ads')?.checked) {
@@ -984,8 +1012,8 @@ export function openMonthlyReport(client, tasks, people) {
             .sort((a, b) => (toMillis(a.dueAt) || Infinity) - (toMillis(b.dueAt) || Infinity))
             .slice(0, 15)
             .map((t) => ({ title: t.title, dueLabel: t.dueAt ? formatDate(t.dueAt) : '' })),
-          designs: done.reduce((sum, t) => sum + (t.workType === 'design' ? Number(t.imageCount) || 0 : 0), 0),
-          videos: done.reduce((sum, t) => sum + (t.workType === 'video' ? Number(t.videoCount) || 0 : 0), 0),
+          designs: totals.designs,
+          videos: totals.edits,
           ads: ads.map((b) => ({
             platformLabel: AD_PLATFORM_LABELS[b.platform] || b.platform,
             received: b.received || 0,

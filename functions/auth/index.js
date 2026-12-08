@@ -190,7 +190,12 @@ exports.createEmployee = onCall(opts, async (request) => {
   const username = normalizeUsername(data.username);
   const email = str(data.email, { max: 160, field: 'البريد الإلكتروني', required: true });
   const phone = str(data.phone, { max: 32, field: 'رقم الهاتف' });
-  const department = DEPARTMENTS.includes(data.department) ? data.department : 'admin';
+  // Work is handed to departments, and one person can sit in several.
+  const departments = [...new Set(arr(data.departments, { max: 7, field: 'الأقسام' })
+    .filter((d) => DEPARTMENTS.includes(d)))];
+  const department = DEPARTMENTS.includes(data.department)
+    ? data.department
+    : (departments[0] || 'admin');
   const roles = arr(data.roles, { max: 7, field: 'المسميات' }).filter((r) => JOB_ROLES.includes(r));
   const permissions = arr(data.permissions, { max: 40, field: 'الصلاحيات' })
     .filter((p) => ALL_PERMISSIONS.includes(p));
@@ -250,6 +255,7 @@ exports.createEmployee = onCall(opts, async (request) => {
       personalEmail: email,
       phone,
       department,
+      departments,
       roles,
       accountRole,
       perms: buildClaims({ accountRole, permissions }).perms,

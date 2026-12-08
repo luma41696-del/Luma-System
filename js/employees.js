@@ -7,7 +7,7 @@
  */
 
 import { session } from './auth.js';
-import { can, isAdmin, JOB_ROLES, DEPARTMENTS, PERMISSION_PRESETS, PERMISSIONS,
+import { can, isAdmin, JOB_ROLES, DEPARTMENTS, PERMISSION_PRESETS, PERMISSIONS, departmentsOf, departmentsLabel,
          PERMISSION_GROUPS, rolesLabel, ROLE_LABELS } from './permissions.js';
 import {
   $, $$, esc, attr, refreshIcons, render as mount, avatarHTML, avatarWithPresence,
@@ -116,7 +116,7 @@ export async function render(container) {
         if (!hay.includes(filters.search)) return false;
       }
       if (filters.role !== 'all' && !(u.roles || []).includes(filters.role)) return false;
-      if (filters.department !== 'all' && u.department !== filters.department) return false;
+      if (filters.department !== 'all' && !departmentsOf(u).includes(filters.department)) return false;
       if (filters.status !== 'all' && (u.status || 'active') !== filters.status) return false;
       return true;
     });
@@ -163,7 +163,7 @@ export async function render(container) {
           <div class="list-divider"></div>
           <div class="flex justify-between items-center fs-xs">
             <span style="color:${meta.color}">● ${esc(meta.ar)}</span>
-            <span class="text-muted">${esc(DEPARTMENTS[u.department] || '—')}</span>
+            <span class="text-muted">${esc(departmentsLabel(u))}</span>
           </div>
           ${disabled ? '<div class="badge badge--danger mt-3">حساب معطّل</div>' : ''}
         </a>`;
@@ -200,6 +200,7 @@ export function openEmployeeModal() {
   }
 
   const selectedRoles = new Set();
+  const selectedDepts = new Set();
   const selectedPerms = new Set(PERMISSION_PRESETS.employee.perms);
   let accountRole = 'employee';
 
@@ -230,11 +231,13 @@ export function openEmployeeModal() {
             <label class="field__label" for="e-phone">رقم الهاتف</label>
             <input class="input ltr" id="e-phone" type="tel" placeholder="+962 7X XXX XXXX">
           </div>
-          <div class="field">
-            <label class="field__label" for="e-dept">القسم</label>
-            <select class="select" id="e-dept">
-              ${Object.entries(DEPARTMENTS).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}
-            </select>
+          <div class="field field--full">
+            <label class="field__label">الأقسام</label>
+            <div class="chip-select" id="e-depts">
+              ${Object.entries(DEPARTMENTS).map(([k, v]) => `
+                <button type="button" class="chip-toggle" data-dept="${k}">${esc(v)}</button>`).join('')}
+            </div>
+            <div class="field__hint">المهام تُسند للأقسام — اختر كل قسم يعمل فيه الموظف.</div>
           </div>
           <div class="field">
             <label class="field__label" for="e-join">تاريخ المباشرة</label>
@@ -285,12 +288,30 @@ export function openEmployeeModal() {
     onMount: (api) => {
       refreshIcons(api.root);
 
-      /* roles */
+      /* roles — a title also ticks the department it belongs to, which is
+         what almost everyone wants; it can be unticked again */
       $$('[data-role]', api.root).forEach((chipButton) => {
         chipButton.addEventListener('click', () => {
           const role = chipButton.dataset.role;
           if (selectedRoles.has(role)) { selectedRoles.delete(role); chipButton.classList.remove('is-on'); }
-          else { selectedRoles.add(role); chipButton.classList.add('is-on'); }
+          else {
+            selectedRoles.add(role);
+            chipButton.classList.add('is-on');
+            for (const dept of departmentsOf({ roles: [role] })) {
+              selectedDepts.add(dept);
+              api.$(`[data-dept="${dept}"]`)?.classList.add('is-on');
+            }
+          }
+        });
+      });
+
+      /* departments */
+      $$('[data-dept]', api.root).forEach((chipButton) => {
+        chipButton.addEventListener('click', () => {
+          const dept = chipButton.dataset.dept;
+          if (selectedDepts.has(dept)) selectedDepts.delete(dept);
+          else selectedDepts.add(dept);
+          chipButton.classList.toggle('is-on', selectedDepts.has(dept));
         });
       });
 
@@ -368,7 +389,8 @@ export function openEmployeeModal() {
             username,
             email,
             phone,
-            department: api.$('#e-dept').value,
+            department: [...selectedDepts][0] || 'admin',
+            departments: [...selectedDepts],
             joinDate: api.$('#e-join').value,
             roles: [...selectedRoles],
             accountRole,

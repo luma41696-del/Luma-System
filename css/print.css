@@ -35,7 +35,7 @@
   padding: 0;
   background: #FFFFFF;
   color: var(--doc-ink);
-  font-family: "Cairo", Arial, sans-serif;
+  font-family: "Tajawal", Arial, sans-serif;
   font-size: 13px;
   line-height: 1.8;
   direction: rtl;
@@ -214,7 +214,7 @@
   border-radius: 50%;
   background: var(--doc-accent);
 }
-/* html2canvas sets Cairo's glyphs about 5px lower in their line than the
+/* html2canvas sets the Arabic glyphs about 5px lower in their line than the
    browser does, so in the PDF the same dot sits level with the tops of the
    letters. Lowered there only; print keeps the browser's own layout. */
 .pdf-stage .doc-list li::before { top: calc(0.8em + 5px); }
@@ -613,4 +613,54 @@
   .doc-sheet--scope .doc-signatures { margin-top: 14px; }
   .doc-sheet--scope .doc-sign__line { height: 22px; }
   .doc-sheet--scope .doc-sheet__footer { margin: 0 32px; padding: 6px 0 0; }
+}
+
+/* ------------------------------------------------------- salary receipt
+
+   سند استلام راتب: one page, like the quotation. Two amount tables side by
+   side (additions and deductions) — a flex row, since html2canvas does not
+   lay out grid — then the net, large, and the signatures. */
+.doc-sheet--receipt .doc-band { padding: 20px 56px 14px; }
+.doc-sheet--receipt .doc-band__bottom { margin-top: 14px; }
+.doc-sheet--receipt .doc-heading__title { font-size: 30px; margin-bottom: 8px; }
+.doc-sheet--receipt .doc-body { padding: 16px 56px 6px; }
+.doc-sheet--receipt .doc-signatures { margin-top: 18px; gap: 40px; }
+.doc-sheet--receipt .doc-sign__line { height: 34px; }
+.doc-sheet--receipt .doc-sheet__footer { padding: 10px 0 16px; }
+.doc-sheet--receipt .doc-fill { margin-bottom: 8px; }
+
+.doc-lead--tight { line-height: 1.9; margin-bottom: 12px; }
+.doc-pay { display: flex; gap: 18px; align-items: flex-start; margin-bottom: 12px; }
+.doc-pay > .doc-table { flex: 1 1 0; min-width: 0; }
+.doc-table--compact th,
+.doc-table--compact td { padding-top: 5px; padding-bottom: 5px; font-size: 12px; }
+.doc-table__sum td { font-weight: 800; background: var(--doc-band); }
+.doc-net {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 18px;
+  margin-bottom: 10px;
+  border: 2px solid var(--doc-accent);
+  border-radius: 8px;
+}
+.doc-net__label { font-size: 14px; font-weight: 800; }
+.doc-net__value {
+  font-size: 24px;
+  font-weight: 800;
+  color: var(--doc-accent);
+  font-variant-numeric: tabular-nums;
+  direction: ltr;
+}
+.doc-net__value span { font-size: 13px; color: var(--doc-ink); font-weight: 700; direction: rtl; }
+.doc-box--note { font-size: 12px; padding: 10px 14px; margin-bottom: 10px; }
+.doc-stat__of { font-size: 14px; color: var(--doc-soft); font-weight: 700; }
+.doc-table--schedule td { font-size: 12px; }
+
+@media print {
+  .doc-sheet--receipt { padding-top: 8mm; padding-bottom: 6mm; }
+  .doc-sheet--receipt .doc-band { padding: 14px 32px 10px; }
+  .doc-sheet--receipt .doc-body { padding: 12px 32px 2px; }
+  .doc-sheet--receipt .doc-sheet__footer { margin: 0 32px; padding: 6px 0 0; }
 }

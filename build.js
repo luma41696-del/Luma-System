@@ -29,7 +29,10 @@ const FILES = [
   'index.html',
   'dashboard.html',
   '404.html',
-  'firebase-messaging-sw.js'
+  'firebase-messaging-sw.js',
+  // Installing the site on a phone (see js/pwa.js).
+  'manifest.webmanifest',
+  'sw.js'
 ];
 
 const DIRS = [

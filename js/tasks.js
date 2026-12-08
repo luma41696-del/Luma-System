@@ -5,7 +5,9 @@
  */
 
 import { session } from './auth.js';
-import { can, JOB_ROLES } from './permissions.js';
+import {
+  can, JOB_ROLES, DEPARTMENT_META, WORK_DEPARTMENTS, departmentBadge, departmentsOf, membersOf
+} from './permissions.js';
 import {
   $, $$, esc, attr, refreshIcons, render as mount, avatarHTML, avatarStack, emptyState, debounce, on,
   personTint
@@ -18,9 +20,9 @@ import {
   announce
 } from './utils/api.js';
 import {
-  TASK_STATUSES, PRIORITIES, WORK_TYPES, BOARD_COLUMNS, summarize, sortTasks, filterTasks,
-  isOverdue, isOpen, progressOf, statusLabel, priorityLabel, myTasksQuery, allTasksQuery,
-  birthFields,
+  TASK_STATUSES, PRIORITIES, WORK_TYPES, TASK_TYPE_ORDER, PLATFORMS, BOARD_COLUMNS, summarize,
+  sortTasks, filterTasks, isOverdue, isOpen, progressOf, statusLabel, priorityLabel, myTasksQuery,
+  allTasksQuery, birthFields, typeOf, departmentOfTask,
   watchTasks, workersOf
 } from './utils/task-model.js';
 import {
@@ -37,6 +39,7 @@ import { mountTaskAssistant } from './task-ai.js';
 import { attachManagerAssistant } from './manager-ai.js';
 import { buildSuggestions } from './ai-suggestions.js';
 import { openDraft } from './ai-draft.js';
+import { openNewTaskDialog, askPublishCounts } from './task-add.js';
 
 const VIEW_KEY = 'luma.taskView';
 
@@ -66,9 +69,9 @@ async function renderBoard(container, ctx) {
   let view = localStorage.getItem(VIEW_KEY) || 'week';
   let filters = {
     status: ctx.query.status || 'all',
-    priority: 'all',
-    assignee: 'all',
-    client: 'all',
+    type: ctx.query.type || 'all',
+    department: ctx.query.department || 'all',
+    client: ctx.query.client || 'all',
     search: ''
   };
 
@@ -81,9 +84,10 @@ async function renderBoard(container, ctx) {
     // The toggle still takes it away, and a task ticked here still leaves the
     // grid a few seconds later — the difference is only where the week starts.
     showDone: true,
-    assignee: null,            // who the next added task is for (null = the default)
-    client: null,              // which client it belongs to, if any
-    priority: 'medium',        // how urgent it is — the form's default too
+    // On a phone the week is one day at a time, picked from a strip of the
+    // seven; this is the day showing. Null means today (or the week's first
+    // day when looking at another week).
+    selectedDay: null,
     undo: new Map(),           // ticked task id -> the status it had before
     timers: new Set()
   };
@@ -134,15 +138,14 @@ async function renderBoard(container, ctx) {
           <option value="overdue">المتأخرة</option>
           ${Object.entries(TASK_STATUSES).map(([k, v]) => `<option value="${k}">${esc(v.ar)}</option>`).join('')}
         </select>
-        <select class="select" id="f-priority">
-          <option value="all">كل الأولويات</option>
-          ${Object.entries(PRIORITIES).map(([k, v]) => `<option value="${k}">${esc(v.ar)}</option>`).join('')}
+        <select class="select" id="f-type">
+          <option value="all">كل الأنواع</option>
+          ${[...TASK_TYPE_ORDER, 'other'].map((k) => `<option value="${k}">${esc(WORK_TYPES[k].ar)}</option>`).join('')}
         </select>
-        ${!scopeMine ? `
-          <select class="select" id="f-assignee">
-            <option value="all">كل الموظفين</option>
-            ${directory.map((u) => `<option value="${attr(u.id)}">${esc(u.displayName)}</option>`).join('')}
-          </select>` : ''}
+        <select class="select" id="f-department">
+          <option value="all">كل الأقسام</option>
+          ${WORK_DEPARTMENTS.map((k) => `<option value="${k}">${esc(DEPARTMENT_META[k].ar)}</option>`).join('')}
+        </select>
         ${clients.length ? `
           <select class="select" id="f-client">
             <option value="all">كل العملاء</option>
@@ -157,7 +160,10 @@ async function renderBoard(container, ctx) {
 
   refreshIcons(container);
 
-  $('#new-task').addEventListener('click', () => openTaskModal({ personal: !can(session.claims, 'tasks.create') }));
+  $('#new-task').addEventListener('click', () => openNewTaskDialog({
+    personal: !can(session.claims, 'tasks.create'),
+    ...(filters.client !== 'all' ? { clientId: filters.client } : {})
+  }));
 
   /* --------------------------------------------------- manager assistant */
   unsubs.push(attachManagerAssistant({
@@ -174,22 +180,21 @@ async function renderBoard(container, ctx) {
   const applyFilters = () => {
     filters.search = $('#f-search').value.trim();
     filters.status = $('#f-status').value;
-    filters.priority = $('#f-priority').value;
-    filters.assignee = $('#f-assignee')?.value || 'all';
+    filters.type = $('#f-type').value;
+    filters.department = $('#f-department').value;
     filters.client = $('#f-client')?.value || 'all';
     paint();
   };
   $('#f-search').addEventListener('input', debounce(applyFilters, 250));
-  ['#f-status', '#f-priority', '#f-assignee', '#f-client'].forEach((sel) => {
+  ['#f-status', '#f-type', '#f-department', '#f-client'].forEach((sel) => {
     $(sel)?.addEventListener('change', applyFilters);
   });
   unsubs.push(on(container, 'click', '[data-load]', (_, node) => {
-    const id = node.dataset.load;
-    // A second click on the same person clears it, so the strip is a toggle
-    // rather than a trap you have to leave through the filter bar.
-    filters.assignee = filters.assignee === id ? 'all' : id;
-    const select = $('#f-assignee');
-    if (select) select.value = filters.assignee;
+    const key = node.dataset.load;
+    // A second click on the same department clears it, so the strip is a
+    // toggle rather than a trap you have to leave through the filter bar.
+    filters.department = filters.department === key ? 'all' : key;
+    $('#f-department').value = filters.department;
     paint();
   }));
 
@@ -201,16 +206,16 @@ async function renderBoard(container, ctx) {
   // fires again on the next visit to this page — which for "add" meant the
   // dialog opening once per visit made so far.
 
-  // A quick add lands on whoever the board is filtered to, so one person's
-  // week can be filled in without opening a picker for every line.
-  const quickAssignee = () =>
-    (!scopeMine && canAssign && filters.assignee !== 'all' ? filters.assignee : session.uid);
-
   unsubs.push(on(container, 'click', '[data-week]', (_, node) => {
     const act = node.dataset.week;
     if (act === 'prev') week.offset -= 1;
     else if (act === 'next') week.offset += 1;
     else week.offset = 0;
+    paint();
+  }));
+
+  unsubs.push(on(container, 'click', '[data-strip-day]', (_, node) => {
+    week.selectedDay = node.dataset.stripDay;
     paint();
   }));
 
@@ -242,6 +247,14 @@ async function renderBoard(container, ctx) {
       return;
     }
 
+    // A publish asks what went out before it can be ticked; backing out of
+    // that leaves the row exactly as it was.
+    let published = null;
+    if (task.workType === 'publish') {
+      published = await askPublishCounts(task);
+      if (!published) return;
+    }
+
     // Struck through straight away. The listener confirms it a moment later,
     // and waiting for the round trip makes the tick feel broken.
     row?.classList.add('is-done');
@@ -257,7 +270,7 @@ async function renderBoard(container, ctx) {
     week.timers.add(timer);
 
     try {
-      await changeStatus(id, 'completed', task);
+      await changeStatus(id, 'completed', task, { published });
     } catch (err) {
       week.undo.delete(id);
       row?.classList.remove('is-done');
@@ -268,215 +281,24 @@ async function renderBoard(container, ctx) {
 
   /* --------------------------------------------------------- quick add */
 
-  const canPickPerson = !scopeMine && canAssign && directory.length > 1;
-  const canPickClient = clients.length > 0;
-
-  unsubs.push(on(container, 'click', '[data-add]', (_, node) => openQuickAdd(node.dataset.add)));
-
-  /**
-   * Adding, as a small dialog rather than a box inside the day cell.
-   *
-   * The cell is about 180 pixels wide with six other days beside it. A
-   * field, two chips and a way out to the full form do not belong in that
-   * space — they pushed the day's own tasks down the column and reflowed the
-   * grid every time someone clicked add. The dialog gives them room and
-   * leaves the week to be a week.
-   *
-   * What it does not do is slow the typing down. Enter adds the task and
-   * leaves the dialog open with the field cleared, so a day still gets
-   * filled in a run — the count under the field is there to say so.
-   */
-  function openQuickAdd(day) {
-    const noon = day === 'undated' ? null : new Date(`${day}T12:00:00`);
-    const when = noon
-      ? `${AR_DAYS[noon.getDay()]} · ${formatDate(noon, { short: true })}`
-      : 'بدون موعد';
-
-    let added = 0;
-
-    openModal({
-      title: 'إضافة سريعة',
-      subtitle: when,
-      size: 'sm',
-      bodyHTML: `
-        <div class="quick-add">
-          <input class="input quick-add__title" id="qa-title" maxlength="200"
-                 placeholder="ماذا يجب إنجازه؟" aria-label="عنوان المهمة" autocomplete="off">
-          <div class="quick-add__meta" id="qa-meta"></div>
-          <p class="quick-add__count" id="qa-count" hidden></p>
-        </div>`,
-      footerHTML: `
-        <button class="btn btn--ghost quick-add__more" id="qa-more">
-          <i data-lucide="sliders-horizontal"></i> تفاصيل أكثر
-        </button>
-        <button class="btn btn--secondary" data-modal-close>إغلاق</button>
-        <button class="btn btn--primary" id="qa-add"><i data-lucide="plus"></i> إضافة</button>`,
-      onMount: (api) => {
-        const input = api.$('#qa-title');
-        const meta = api.$('#qa-meta');
-        const count = api.$('#qa-count');
-
-        /* Who it is for and whose work it is. Both keep their value between
-           tasks: a day gets planned for one person at a time, and re-picking
-           on every Enter would be worse than the form this replaces. */
-        const paintMeta = () => {
-          const person = people[week.assignee || quickAssignee()];
-          const client = week.client;
-          meta.innerHTML = `
-            ${canPickPerson ? `
-              <button type="button" class="week-pick" data-pick="person"
-                      title="الموظف الذي سينجز المهمة">
-                ${person ? avatarHTML(person, 'xs') : '<i data-lucide="user" class="icon-sm"></i>'}
-                <span>${esc(person?.displayName || 'اختر موظفاً')}</span>
-              </button>` : ''}
-            ${canPickClient ? `
-              <button type="button" class="week-pick${client ? ' is-set' : ''}" data-pick="client"
-                      title="العميل صاحب المهمة">
-                ${client
-                  ? avatarHTML({ name: client.name, photoURL: client.logoURL }, 'xs')
-                  : '<i data-lucide="briefcase" class="icon-sm"></i>'}
-                <span>${esc(client?.name || 'بدون عميل')}</span>
-              </button>` : ''}
-            <button type="button" class="week-pick${week.priority !== 'medium' ? ' is-set' : ''}"
-                    data-pick="priority" title="أولوية المهمة">
-              <span class="week-pick__dot" style="background:${PRIORITIES[week.priority].color}"></span>
-              <span>${esc(priorityLabel(week.priority))}</span>
-            </button>`;
-          refreshIcons(meta);
-        };
-        paintMeta();
-
-        meta.addEventListener('click', (e) => {
-          const button = e.target.closest('[data-pick]');
-          if (!button) return;
-          if (button.dataset.pick === 'person') pickPerson(button, paintMeta);
-          else if (button.dataset.pick === 'client') pickClient(button, paintMeta);
-          else pickPriority(button, paintMeta);
-        });
-
-        /**
-         * `andClose` is what separates the two ways of committing: the button
-         * finishes and shuts the dialog, Enter adds and stays for the next one.
-         * Someone filling a day types a run of lines and never reaches for the
-         * mouse; someone adding one task clicks the button and expects to be
-         * back on the week.
-         */
-        const add = async (andClose) => {
-          const title = sanitizeText(input.value, 200);
-          if (!title) { input.focus(); return; }
-
-          const button = api.$('#qa-add');
-          button.classList.add('is-loading');
-          input.disabled = true;
-          try {
-            await createTask({
-              title,
-              status: canAssign ? 'assigned' : 'new',
-              priority: week.priority,
-              assignees: [week.assignee || quickAssignee()],
-              clientId: week.client?.id || null,
-              clientName: week.client ? sanitizeText(week.client.name, 140) : null,
-              // 23:59 for the same reason the form uses it: a day with no
-              // time is due by the end of it, not at the midnight it starts.
-              dueAt: noon ? new Date(`${day}T23:59:00`) : null,
-              isPersonal: !canAssign
-            });
-            added += 1;
-            input.value = '';
-            if (andClose) { api.close(); return; }
-            count.hidden = false;
-            // Not "press إضافة to finish": that button needs a title to do
-            // anything, so an empty field would make it look broken.
-            count.textContent = `أُضيفت ${pluralAr(added, 'مهمة')} — اكتب التالية أو أغلق.`;
-          } catch (err) {
-            reportError(err, 'week-add');
-          } finally {
-            button.classList.remove('is-loading');
-            input.disabled = false;
-            if (!input.isConnected) return;      // the dialog closed under us
-            input.focus();
-          }
-        };
-
-        input.addEventListener('keydown', (e) => {
-          if (e.key !== 'Enter') return;
-          e.preventDefault();
-          add(false);
-        });
-        api.$('#qa-add').addEventListener('click', () => add(true));
-
-        /* The way out to the full form, carrying everything decided here. */
-        api.$('#qa-more').addEventListener('click', () => {
-          const title = sanitizeText(input.value, 200);
-          api.close();
-          openTaskModal({
-            personal: !canAssign,
-            defaults: {
-              title,
-              priority: week.priority,
-              assignees: [week.assignee || quickAssignee()],
-              clientId: week.client?.id || '',
-              // A bare date; the form turns it into the end of that day, the
-              // same way this dialog does.
-              ...(noon ? { dueAt: day } : {})
-            }
-          });
-        });
-      }
-    });
-  }
-
-  function pickPerson(anchor, done) {
-    const rows = directory
-      .filter((person) => person.status !== 'disabled')
-      .map((person) => `
-        <button type="button" class="dropdown__item" data-act="${attr(person.id)}">
-          ${avatarHTML(person, 'xs')}<span class="truncate">${esc(person.displayName)}</span>
-        </button>`).join('');
-    dropdown(anchor, rows, (act, close) => {
-      week.assignee = act;
-      close();
-      done();
-    });
-  }
-
-  function pickPriority(anchor, done) {
-    const rows = Object.entries(PRIORITIES).map(([key, meta]) => `
-      <button type="button" class="dropdown__item" data-act="${attr(key)}">
-        <span class="week-pick__dot" style="background:${meta.color}"></span>
-        <span>${esc(meta.ar)}</span>
-      </button>`).join('');
-    dropdown(anchor, rows, (act, close) => {
-      week.priority = act;
-      close();
-      done();
-    });
-  }
-
-  function pickClient(anchor, done) {
-    const rows = [
-      `<button type="button" class="dropdown__item" data-act="__none__">
-         <i data-lucide="ban" class="icon-sm"></i> — بدون عميل —
-       </button>`,
-      ...clients.map((client) => `
-        <button type="button" class="dropdown__item" data-act="${attr(client.id)}">
-          ${avatarHTML({ name: client.name, photoURL: client.logoURL }, 'xs')}
-          <span class="truncate">${esc(client.name)}</span>
-        </button>`)
-    ].join('');
-    dropdown(anchor, rows, (act, close) => {
-      week.client = act === '__none__' ? null : clients.find((c) => c.id === act) || null;
-      close();
-      done();
-    });
-  }
+  // "أضف" on a day opens the add dialog already on that day, and on the
+  // board's client when the board is filtered to one.
+  unsubs.push(on(container, 'click', '[data-add]', (_, node) => openNewTaskDialog({
+    day: node.dataset.add,
+    personal: !canAssign,
+    ...(filters.client !== 'all' ? { clientId: filters.client } : {}),
+    ...(filters.type !== 'all' && TASK_TYPE_ORDER.includes(filters.type) ? { type: filters.type } : {})
+  })));
 
   $('#f-status').value = filters.status;
+  $('#f-type').value = filters.type;
+  $('#f-department').value = filters.department;
+  if ($('#f-client')) $('#f-client').value = filters.client;
   $('#f-reset').addEventListener('click', () => {
     $('#f-search').value = '';
     $('#f-status').value = 'all';
-    $('#f-priority').value = 'all';
-    if ($('#f-assignee')) $('#f-assignee').value = 'all';
+    $('#f-type').value = 'all';
+    $('#f-department').value = 'all';
     if ($('#f-client')) $('#f-client').value = 'all';
     applyFilters();
   });
@@ -529,7 +351,7 @@ async function renderBoard(container, ctx) {
     // ever tell you about the slice you are already looking at.
     const workload = $('#task-workload');
     if (workload) {
-      workload.innerHTML = workloadStrip(tasks, directory, filters.assignee, feed.state.hasMore);
+      workload.innerHTML = departmentStrip(tasks, directory, filters.department, feed.state.hasMore);
       refreshIcons(workload);
     }
 
@@ -672,6 +494,23 @@ function renderList(host, tasks, people, clientsById = {}) {
   bindCards(host);
 }
 
+/** The coloured chip naming a task's type — the same colour as its department. */
+function typeChip(task) {
+  const type = typeOf(task);
+  return `<span class="type-chip" style="--type:${type.color}">
+    <i data-lucide="${attr(type.icon)}"></i>${esc(type.ar)}</span>`;
+}
+
+/** What a finished publish put out, as small chips. */
+function publishedChips(task) {
+  const p = task.published;
+  if (task.workType !== 'publish' || !p) return '';
+  return [
+    p.posts ? `<span class="task-chip"><i data-lucide="image" class="icon-sm"></i> ${p.posts} منشور · ${p.images || 0} صورة</span>` : '',
+    p.videos ? `<span class="task-chip"><i data-lucide="video" class="icon-sm"></i> ${p.videos} فيديو</span>` : ''
+  ].join('');
+}
+
 function taskCard(task, people, clientsById = {}) {
   const overdue = isOverdue(task);
   const progress = progressOf(task);
@@ -685,13 +524,15 @@ function taskCard(task, people, clientsById = {}) {
     .filter(Boolean);
 
   const live = !overdue && task.status === 'inprogress';
+  const type = typeOf(task);
 
   return `
     <article class="task-card${overdue ? ' is-overdue' : ''}${live ? ' is-active' : ''}"
-             data-priority="${attr(task.priority)}"
+             data-priority="${attr(task.priority)}" style="--type:${type.color}"
              data-task="${attr(task.id)}" tabindex="0">
       <div class="task-card__top">
         <div class="flex-1 min-w-0">
+          <div class="task-card__kind">${typeChip(task)}${departmentBadge(departmentOfTask(task), { short: true })}</div>
           <div class="task-card__title clamp-2">${esc(task.title)}</div>
           ${task.clientName ? `<div class="task-card__client">
             ${clientLogo
@@ -713,23 +554,31 @@ function taskCard(task, people, clientsById = {}) {
         ${task.dueAt ? `<span class="task-chip${overdue ? ' task-chip--danger' : ''}">
           <i data-lucide="calendar" class="icon-sm"></i> ${esc(formatDate(task.dueAt, { short: true }))}
         </span>` : ''}
-        <span class="task-chip task-chip--priority">
+        ${task.priority && task.priority !== 'medium' ? `<span class="task-chip task-chip--priority">
           <span class="task-chip__dot"></span> ${esc(priorityLabel(task.priority))}
-        </span>
+        </span>` : ''}
+        ${publishedChips(task)}
         ${task.checklist?.length ? `<span class="task-chip"><i data-lucide="check-square" class="icon-sm"></i>
           ${task.checklist.filter((i) => i.done).length}/${task.checklist.length}</span>` : ''}
         ${task.commentCount ? `<span class="task-chip"><i data-lucide="message-square" class="icon-sm"></i> ${task.commentCount}</span>` : ''}
         ${task.attachments?.length ? `<span class="task-chip"><i data-lucide="paperclip" class="icon-sm"></i> ${task.attachments.length}</span>` : ''}
       </div>
 
-      ${workers.length ? `
+      ${task.status === 'completed' && task.completedByName ? `
+        <div class="task-card__workers task-card__workers--done" title="أنجزها">
+          <i data-lucide="check-circle-2" class="icon-sm"></i>
+          <span class="truncate">أنجزها ${esc(task.completedByName)}</span>
+        </div>` : workers.length ? `
         <div class="task-card__workers" title="${attr(workers.join('، '))}">
           <i data-lucide="hammer" class="icon-sm"></i>
           <span class="truncate">${esc(workers.join('، '))}</span>
         </div>` : ''}
 
       <div class="task-card__foot">
-        ${avatarStack(assignees, 3)}
+        ${task.responsibleId && people[task.responsibleId]
+          ? `<span class="task-card__owner">${avatarHTML(people[task.responsibleId], 'xs')}
+               <span class="truncate">${esc(people[task.responsibleId].displayName)}</span></span>`
+          : avatarStack(assignees, 3)}
         <span class="fs-2xs text-muted">${esc(timeAgo(task.updatedAt || task.createdAt))}</span>
       </div>
     </article>`;
@@ -738,61 +587,58 @@ function taskCard(task, people, clientsById = {}) {
 /* --------------------------------------------------------------- workload */
 
 /**
- * Who is carrying what, right now.
+ * What each department is carrying, right now.
  *
- * A board answers "what is the state of the work"; it does not answer "who is
- * drowning". That question gets asked in every stand-up and the only way to
- * answer it here was to filter by each person in turn and count.
+ * Work goes to departments, so the question at a stand-up is no longer "who
+ * is drowning" but "which desk is": eleven posts waiting on design while
+ * editing has two is the imbalance worth seeing. The number is open tasks;
+ * the ring turns red when any of them is already late, which is a different
+ * problem from simply having a lot.
  *
- * Sorted by load, busiest first, because the reason to look is to find the
- * person with too much — and the people at the end with nothing are the other
- * half of the same answer.
- *
- * The number is open tasks. The ring is whether any of them is late, which is
- * a different question: eight tasks with room to breathe is a working week,
- * two that are already late is a problem. Colouring by volume alone would put
- * the alarm on the wrong person.
+ * The faces under each are the people in it, so the strip still answers who
+ * is behind a department — and someone in no department shows up as a gap
+ * to fix in their profile rather than silently getting nothing.
  */
-function workloadStrip(tasks, directory, activeId, partial) {
-  const load = new Map();
-  for (const person of directory) {
-    if (person.status === 'disabled') continue;
-    load.set(person.id, { person, open: 0, overdue: 0 });
-  }
+function departmentStrip(tasks, directory, activeKey, partial) {
+  const rows = WORK_DEPARTMENTS.map((key) => ({
+    key,
+    meta: DEPARTMENT_META[key],
+    members: membersOf(key, directory),
+    open: 0,
+    overdue: 0
+  }));
+  const byKey = Object.fromEntries(rows.map((row) => [row.key, row]));
 
   for (const task of tasks) {
     if (!isOpen(task)) continue;
-    for (const uid of task.assignees || []) {
-      const entry = load.get(uid);
-      if (!entry) continue;
-      entry.open += 1;
-      if (isOverdue(task)) entry.overdue += 1;
-    }
+    const row = byKey[departmentOfTask(task)];
+    if (!row) continue;
+    row.open += 1;
+    if (isOverdue(task)) row.overdue += 1;
   }
-
-  const rows = [...load.values()].sort((a, b) =>
-    b.open - a.open || a.person.displayName.localeCompare(b.person.displayName, 'ar'));
-  if (!rows.length) return '';
 
   return `
     <div class="workload">
       <div class="workload__head">
-        <span class="workload__title"><i data-lucide="gauge"></i> أحمال الفريق</span>
+        <span class="workload__title"><i data-lucide="gauge"></i> أحمال الأقسام</span>
         <span class="workload__note">${esc(partial
           ? 'ضمن المهام المحمّلة حتى الآن'
-          : 'المهام المفتوحة لكل موظف')}</span>
+          : 'المهام المفتوحة لكل قسم')}</span>
       </div>
-      <div class="workload__strip">
+      <div class="dept-strip">
         ${rows.map((row) => `
           <button type="button"
-                  class="workload__person${row.person.id === activeId ? ' is-active' : ''}${row.open ? '' : ' is-free'}"
-                  data-load="${attr(row.person.id)}"
-                  title="${attr(`${row.person.displayName} — ${row.open} مفتوحة${row.overdue ? ` منها ${row.overdue} متأخرة` : ''}`)}">
-            <span class="workload__avatar${row.overdue ? ' is-late' : ''}">
-              ${avatarHTML(row.person, 'sm')}
-              <span class="workload__count">${row.open}</span>
+                  class="dept-card${row.key === activeKey ? ' is-active' : ''}${row.open ? '' : ' is-free'}${row.overdue ? ' is-late' : ''}"
+                  style="--dept:${row.meta.color}" data-load="${attr(row.key)}"
+                  title="${attr(`${row.meta.ar} — ${row.open} مفتوحة${row.overdue ? ` منها ${row.overdue} متأخرة` : ''}`)}">
+            <span class="dept-card__icon"><i data-lucide="${attr(row.meta.icon)}"></i></span>
+            <span class="dept-card__body">
+              <span class="dept-card__name">${esc(row.meta.short)}</span>
+              <span class="dept-card__people">${row.members.length
+                ? avatarStack(row.members, 3)
+                : '<span class="fs-2xs text-muted">لا موظفين</span>'}</span>
             </span>
-            <span class="workload__name truncate">${esc(row.person.displayName.split(' ')[0])}</span>
+            <span class="dept-card__count num">${row.open}</span>
           </button>`).join('')}
       </div>
     </div>`;
@@ -831,7 +677,7 @@ function renderKanban(host, tasks, people, clientsById = {}) {
 
   refreshIcons(host);
   bindCards(host);
-  enableDragAndDrop(host);
+  enableDragAndDrop(host, Object.fromEntries(tasks.map((t) => [t.id, t])));
   enableBoardPanning($('.kanban', host));
 }
 
@@ -979,7 +825,7 @@ function enableBoardPanning(board) {
   board.addEventListener('pointercancel', endPan);
 }
 
-function enableDragAndDrop(host) {
+function enableDragAndDrop(host, byId = {}) {
   let dragged = null;
 
   $$('.task-card', host).forEach((card) => {
@@ -1007,7 +853,7 @@ function enableDragAndDrop(host) {
       const taskId = dragged.dataset.task;
       const status = column.dataset.col;
       try {
-        await changeStatus(taskId, status);
+        if (!(await changeStatus(taskId, status, byId[taskId] || null))) return;
         toastSuccess(`تم نقل المهمة إلى «${statusLabel(status)}».`);
       } catch (err) {
         reportError(err, 'kanban-drop');
@@ -1025,8 +871,8 @@ function renderTable(host, tasks, people) {
       <table class="table">
         <thead>
           <tr>
-            <th>المهمة</th><th>العميل</th><th>المسؤولون</th>
-            <th>الأولوية</th><th>الحالة</th><th>الموعد</th><th>التقدم</th>
+            <th>المهمة</th><th>النوع</th><th>العميل</th><th>القسم</th>
+            <th>الحالة</th><th>الموعد</th><th>أنجزها</th>
           </tr>
         </thead>
         <tbody>
@@ -1036,15 +882,13 @@ function renderTable(host, tasks, people) {
             return `
               <tr data-task="${attr(t.id)}" style="cursor:pointer">
                 <td class="is-strong">${esc(t.title)}</td>
+                <td>${typeChip(t)}</td>
                 <td>${esc(t.clientName || '—')}</td>
-                <td>${avatarStack(assignees, 3)}</td>
-                <td><span class="badge badge--${attr(PRIORITIES[t.priority]?.badge || '')}">
-                  ${esc(priorityLabel(t.priority))}</span></td>
+                <td>${departmentBadge(departmentOfTask(t), { short: true }) || avatarStack(assignees, 3)}</td>
                 <td>${statusBadge(t)}</td>
                 <td class="num">${t.dueAt ? esc(formatDate(t.dueAt, { short: true })) : '—'}</td>
-                <td style="min-width:120px">
-                  <div class="progress"><div class="progress__bar" style="width:${progress}%"></div></div>
-                </td>
+                <td>${t.status === 'completed' ? esc(t.completedByName || '—') : `
+                  <div class="progress" style="min-width:90px"><div class="progress__bar" style="width:${progress}%"></div></div>`}</td>
               </tr>`;
           }).join('')}
         </tbody>
@@ -1131,9 +975,29 @@ function renderWeek(host, tasks, people, { week, partial, showPeople }) {
   const range = keys[0].slice(0, 7) === keys[6].slice(0, 7)
     ? `${Number(keys[0].slice(8))} – ${formatDate(dates[6], { short: true })}`
     : `${formatDate(dates[0], { withYear: false, short: true })} – ${formatDate(dates[6], { short: true })}`;
+  // The day a phone shows: the one picked from the strip, else today when
+  // today is in this week, else the week's first day.
+  const selected = keys.includes(week.selectedDay) ? week.selectedDay
+    : (keys.includes(today) ? today : keys[0]);
+
   const cell = (key, i) => weekDay(key, dates[i], byDay.get(key), done.get(key), {
-    today, week, people, showPeople
+    today, week, people, showPeople, selected: key === selected
   });
+
+  // One pill per day, coloured by the kinds of work due that day — the strip
+  // a phone uses in place of the seven columns it has no room for.
+  const strip = keys.map((key, i) => {
+    const items = byDay.get(key);
+    const open = items.filter((t) => !isFinished(t));
+    const colours = [...new Set(open.map((t) => typeOf(t).color))].slice(0, 4);
+    return `
+      <button type="button" class="week-pill${key === selected ? ' is-on' : ''}${key === today ? ' is-today' : ''}"
+              data-strip-day="${attr(key)}" aria-pressed="${key === selected}">
+        <span class="week-pill__name">${esc(AR_DAYS_SHORT[dates[i].getDay()])}</span>
+        <span class="week-pill__date num">${dates[i].getDate()}</span>
+        <span class="week-pill__dots">${colours.map((c) => `<i style="background:${c}"></i>`).join('')}</span>
+      </button>`;
+  }).join('');
 
   host.innerHTML = `
     <div class="week">
@@ -1159,6 +1023,8 @@ function renderWeek(host, tasks, people, { week, partial, showPeople }) {
           يعرض المهام المحمّلة حتى الآن — حمّل المزيد ليكتمل الأسبوع.
         </p>` : ''}
 
+      <div class="week__strip" role="tablist" aria-label="أيام الأسبوع">${strip}</div>
+
       <div class="week__grid">${keys.map(cell).join('')}</div>
 
       <div class="week__trays">
@@ -1178,10 +1044,10 @@ function renderWeek(host, tasks, people, { week, partial, showPeople }) {
   enableWeekDrag(host);
 }
 
-function weekDay(key, date, items, doneCount, { today, week, people, showPeople }) {
+function weekDay(key, date, items, doneCount, { today, week, people, showPeople, selected = false }) {
   const sorted = sortTasks(items);
   return `
-    <section class="week-day${key === today ? ' is-today' : ''}${key < today ? ' is-past' : ''}"
+    <section class="week-day${key === today ? ' is-today' : ''}${key < today ? ' is-past' : ''}${selected ? ' is-selected' : ''}"
              data-day="${attr(key)}">
       <header class="week-day__head">
         <span class="week-day__name">${esc(AR_DAYS_SHORT[date.getDay()])}</span>
@@ -1231,19 +1097,15 @@ function weekAddButton(key) {
 function weekTask(task, people, showPeople) {
   const finished = isFinished(task);
   const overdue = isOverdue(task);
-  const assignees = showPeople
-    ? (task.assignees || []).map((id) => people[id]).filter(Boolean)
-    : [];
+  // The department is the colour; a face is only shown when someone in it was
+  // named as responsible, because a stack of the whole department says nothing.
+  const responsible = showPeople && task.responsibleId ? people[task.responsibleId] : null;
 
-  // The row is painted in the colour of whoever is carrying it. Not a mark on
-  // the row — the row. Seven columns of identical grey lines is a week you
-  // have to read word by word to find your own work in; seven columns of
-  // colour is one you can find it in from across the desk.
-  //
-  // The first assignee owns the colour. A task handed to two people has to
-  // pick one, and the first is the one the form put there first.
-  const owner = (task.assignees || [])[0];
-  const tint = owner ? personTint(owner) : '';
+  // The row is painted in the colour of its kind of work: red posts, purple
+  // edits, yellow shoots, green publishing. Not a mark on the row — the row.
+  // A week of seven grey columns has to be read word by word; a week in four
+  // colours shows at a glance how much of each is due and on which day.
+  const tint = typeOf(task).color;
 
   // Being worked on right now is the one status that describes something
   // happening at this moment rather than a state the task is parked in, so it
@@ -1263,7 +1125,9 @@ function weekTask(task, people, showPeople) {
       </button>
       <span class="week-task__title">${esc(task.title)}</span>
       ${live ? '<span class="week-task__live" title="قيد التنفيذ الآن"></span>' : ''}
-      ${assignees.length ? avatarStack(assignees, 2) : ''}
+      ${finished && task.completedByName
+        ? `<span class="week-task__by" title="أنجزها ${attr(task.completedByName)}">${esc(task.completedByName.split(' ')[0])}</span>`
+        : responsible ? avatarHTML(responsible, 'xs') : ''}
     </article>`;
 }
 
@@ -1355,6 +1219,10 @@ async function renderDetail(container, taskId) {
 async function paintDetail(root, task, unsubs) {
   const assignees = await getUsers(task.assignees || []);
   const creator = await getUsers([task.createdBy]).then((r) => r[0]);
+  const responsible = task.responsibleId
+    ? (assignees.find((u) => u.id === task.responsibleId)
+      || await getUsers([task.responsibleId]).then((r) => r[0]).catch(() => null))
+    : null;
   // Best-effort: a viewer without clients.view simply sees the name with no logo.
   const client = task.clientId ? await getOne('clients', task.clientId).catch(() => null) : null;
   const overdue = isOverdue(task);
@@ -1368,10 +1236,13 @@ async function paintDetail(root, task, unsubs) {
     <div class="page-head">
       <div class="flex-1" style="min-width:0">
         <div class="flex items-center gap-3 mb-3" style="flex-wrap:wrap">
+          ${typeChip(task)}
+          ${departmentBadge(departmentOfTask(task))}
           ${statusBadge(task, { dot: true })}
+          ${task.priority && task.priority !== 'medium' ? `
           <span class="badge badge--${attr(PRIORITIES[task.priority]?.badge || '')}">
             ${esc(priorityLabel(task.priority))}
-          </span>
+          </span>` : ''}
           ${task.isPersonal ? '<span class="badge">مهمة شخصية</span>' : ''}
         </div>
         <h1 class="page-head__title">${esc(task.title)}</h1>
@@ -1447,6 +1318,15 @@ async function paintDetail(root, task, unsubs) {
               ${task.dueAt ? esc(formatDateTime(task.dueAt)) : '—'}</span></div>
           <div class="kv"><span class="kv__k">تاريخ الإنجاز</span><span class="kv__v">${esc(task.completedAt ? formatDateTime(task.completedAt) : '—')}</span></div>
           <div class="kv"><span class="kv__k">الوقت المستغرق</span><span class="kv__v num">${esc(formatDuration(task.timeSpentMs || 0))}</span></div>
+          ${task.status === 'completed' ? `
+          <div class="kv"><span class="kv__k">أنجزها</span><span class="kv__v fw-700">${esc(task.completedByName || '—')}</span></div>` : ''}
+          ${task.workType === 'publish' ? `
+          <div class="kv"><span class="kv__k">المنصات</span><span class="kv__v">${esc(
+            (task.platforms || []).map((k) => PLATFORMS[k]?.ar || k).join('، ') || '—')}</span></div>
+          ${task.published ? `
+          <div class="kv"><span class="kv__k">المنشورات</span><span class="kv__v num">${task.published.posts || 0}</span></div>
+          <div class="kv"><span class="kv__k">الصور في المنشورات</span><span class="kv__v num">${task.published.images || 0}</span></div>
+          <div class="kv"><span class="kv__k">الفيديوهات</span><span class="kv__v num">${task.published.videos || 0}</span></div>` : ''}` : ''}
           ${task.workType === 'design' ? `
           <div class="kv"><span class="kv__k">عدد الصور المصممة</span><span class="kv__v num">${task.imageCount ?? 0}</span></div>` : ''}
           ${task.workType === 'video' ? `
@@ -1455,8 +1335,21 @@ async function paintDetail(root, task, unsubs) {
         </div>
 
         <div class="card">
-          <div class="card__head"><div class="card__title"><i data-lucide="users"></i> المسؤولون</div></div>
-          ${assignees.length ? assignees.map((u) => `
+          <div class="card__head">
+            <div class="card__title"><i data-lucide="users"></i> ${departmentOfTask(task) && !task.isPersonal ? 'القسم' : 'المسؤولون'}</div>
+            ${departmentOfTask(task) && !task.isPersonal ? departmentBadge(departmentOfTask(task)) : ''}
+          </div>
+          ${responsible ? `
+            <div class="fs-xs text-muted mb-2">المسؤول المحدد</div>
+            <a class="list-row" href="#/employees/${attr(responsible.id)}">
+              ${avatarHTML(responsible)}
+              <div class="list-row__body">
+                <div class="list-row__title">${esc(responsible.displayName)}</div>
+                <div class="list-row__sub">مسؤول عن المهمة</div>
+              </div>
+            </a>
+            <div class="list-divider"></div>` : ''}
+          ${assignees.length ? assignees.filter((u) => u.id !== responsible?.id).map((u) => `
             <a class="list-row" href="#/employees/${attr(u.id)}">
               ${avatarHTML(u)}
               <div class="list-row__body">
@@ -1525,7 +1418,7 @@ async function paintDetail(root, task, unsubs) {
   $$('[data-quick]', root).forEach((button) => {
     button.addEventListener('click', async () => {
       try {
-        await changeStatus(task.id, button.dataset.quick, task);
+        if (!(await changeStatus(task.id, button.dataset.quick, task))) return;
         toastSuccess('تم تحديث حالة المهمة.');
       } catch (err) { reportError(err, 'quick-status'); }
     });
@@ -1763,21 +1656,46 @@ async function paintDetail(root, task, unsubs) {
 /* Mutations                                                                  */
 /* ========================================================================== */
 
-export async function changeStatus(taskId, status, task = null) {
+/**
+ * Move a task to a new status.
+ *
+ * Finishing records who finished it — the department was handed the work, and
+ * this is where it says which person in it did it. Finishing a publish first
+ * asks what went out (posts, images, videos), because that is what the
+ * client's package is counted in; backing out of that question leaves the
+ * task as it was and resolves false.
+ *
+ * @returns {Promise<boolean>} false when nothing was changed
+ */
+export async function changeStatus(taskId, status, task = null, { published = null } = {}) {
   const patch = { status, lastStatusAt: ts(), updatedAt: ts() };
+  const finishing = status === 'completed' && task?.status !== 'completed';
+
+  if (finishing && task?.workType === 'publish' && !published) {
+    published = await askPublishCounts(task);
+    if (!published) return false;
+  }
 
   if (status === 'inprogress' && !task?.startedAt) patch.startedAt = ts();
-  if (status === 'completed') {
+  if (finishing) {
     patch.completedAt = ts();
     patch.progress = 100;
+    patch.completedBy = session.uid;
+    patch.completedByName = sanitizeText(session.profile?.displayName || '', 120);
+    if (published) patch.published = published;
     if (task?.startedAt) {
       patch.timeSpentMs = (task.timeSpentMs || 0) + Math.max(0, Date.now() - toMillis(task.startedAt));
     }
   }
-  if (status !== 'completed' && task?.status === 'completed') patch.completedAt = null;
+  if (status !== 'completed' && task?.status === 'completed') {
+    patch.completedAt = null;
+    patch.completedBy = null;
+    patch.completedByName = null;
+  }
 
   await updateDoc(ref('tasks', taskId), patch);
   await logActivity(taskId, 'status', `غيّر الحالة إلى «${statusLabel(status)}»`);
+  return true;
 }
 
 /**
@@ -1789,7 +1707,7 @@ export async function changeStatus(taskId, status, task = null) {
  * every optional control alone — without them a quick-added task would be
  * missing fields the rest of the app reads without checking.
  */
-async function createTask(fields) {
+export async function createTask(fields) {
   const now = ts();
   const status = fields.status || 'new';
 
@@ -1798,8 +1716,14 @@ async function createTask(fields) {
     clientId: null, clientName: null,
     priority: 'medium', status, checklist: [],
     workType: 'other', imageCount: null, videoCount: null, videoDuration: null,
+    department: null, responsibleId: null, platforms: [],
     dueAt: null, startedAt: null,
     ...fields,
+    // Born finished (the full form allows it): the author is who finished it.
+    ...(status === 'completed' ? {
+      completedBy: session.uid,
+      completedByName: sanitizeText(session.profile?.displayName || '', 120)
+    } : {}),
     titleLower: fields.title.toLowerCase(),
     createdBy: session.uid,
     createdAt: now,
@@ -1877,7 +1801,7 @@ function openStatusPicker(task) {
       $$('[data-status]', api.root).forEach((button) => button.addEventListener('click', async () => {
         api.close();
         try {
-          await changeStatus(task.id, button.dataset.status, task);
+          if (!(await changeStatus(task.id, button.dataset.status, task))) return;
           toastSuccess('تم تحديث الحالة.');
         } catch (err) { reportError(err, 'status'); }
       }));
@@ -1924,6 +1848,16 @@ export async function openTaskModal({ task = null, personal = false, clientId = 
   const isEdit = !!task;
   const canAssign = can(session.claims, 'tasks.assign') || can(session.claims, 'tasks.create');
   const canAI = can(session.claims, 'tasks.ai');
+
+  // A new task is added through the department form: type, client, day,
+  // optional owner and notes. This full form is for editing one that exists.
+  if (!isEdit) {
+    return openNewTaskDialog({
+      personal: personal || !canAssign,
+      ...(clientId ? { clientId } : {}),
+      defaults
+    });
+  }
 
   const [directory, clients] = await Promise.all([
     canAssign ? getDirectory().catch(() => []) : Promise.resolve([]),
@@ -1999,12 +1933,30 @@ export async function openTaskModal({ task = null, personal = false, clientId = 
           </div>
 
           <div class="field">
-            <label class="field__label" for="t-worktype">نوع العمل</label>
+            <label class="field__label" for="t-worktype">نوع المهمة</label>
             <select class="select" id="t-worktype">
               ${Object.entries(WORK_TYPES).map(([k, v]) => `
-                <option value="${k}" ${(task?.workType || 'other') === k ? 'selected' : ''}>${esc(v.ar)}</option>`).join('')}
+                <option value="${k}" ${(task?.workType || 'other') === k ? 'selected' : ''}>${esc(v.long)}</option>`).join('')}
             </select>
           </div>
+
+          ${canAssign && !personal && !task?.isPersonal ? `
+          <div class="field">
+            <label class="field__label" for="t-dept">القسم</label>
+            <select class="select" id="t-dept">
+              ${WORK_DEPARTMENTS.map((k) => `
+                <option value="${k}" ${departmentOfTask(task || {}) === k ? 'selected' : ''}>${esc(DEPARTMENT_META[k].ar)}</option>`).join('')}
+            </select>
+          </div>
+
+          <div class="field">
+            <label class="field__label" for="t-resp">المسؤول <span class="text-muted fs-xs">(اختياري)</span></label>
+            <select class="select" id="t-resp">
+              <option value="">— القسم كاملاً —</option>
+              ${directory.filter((u) => u.status !== 'disabled').map((u) => `
+                <option value="${attr(u.id)}" ${task?.responsibleId === u.id ? 'selected' : ''}>${esc(u.displayName)}</option>`).join('')}
+            </select>
+          </div>` : ''}
 
           <div class="field">
             <label class="field__label" for="t-priority">الأولوية</label>
@@ -2038,16 +1990,6 @@ export async function openTaskModal({ task = null, personal = false, clientId = 
 
         <div id="t-output-fields">${outputFieldsFor(task?.workType || 'other', task)}</div>
 
-        ${canAssign && !personal ? `
-        <div class="field">
-          <label class="field__label">المسؤولون <span class="req">*</span></label>
-          <div class="chip-select" id="t-assignees">
-            ${directory.filter((u) => u.status !== 'disabled').map((u) => `
-              <button type="button" class="chip-toggle${selected.has(u.id) ? ' is-on' : ''}"
-                      data-uid="${attr(u.id)}">${esc(u.displayName)}</button>`).join('')}
-          </div>
-          <div class="field__hint">يمكن إسناد المهمة لأكثر من موظف.</div>
-        </div>` : ''}
 
         <div class="field">
           <label class="field__label">قائمة التحقق</label>
@@ -2135,18 +2077,12 @@ export async function openTaskModal({ task = null, personal = false, clientId = 
         });
       });
 
-      /* deliverable count fields — shape follows the chosen work type */
+      /* deliverable count fields — shape follows the chosen work type, and
+         the department follows the type unless someone changes it after */
       api.$('#t-worktype').addEventListener('change', (e) => {
         api.$('#t-output-fields').innerHTML = outputFieldsFor(e.target.value);
-      });
-
-      /* assignees */
-      api.root.querySelectorAll('[data-uid]').forEach((chip) => {
-        chip.addEventListener('click', () => {
-          const uid = chip.dataset.uid;
-          if (selected.has(uid)) { selected.delete(uid); chip.classList.remove('is-on'); }
-          else { selected.add(uid); chip.classList.add('is-on'); }
-        });
+        const dept = WORK_TYPES[e.target.value]?.dept;
+        if (dept && api.$('#t-dept')) api.$('#t-dept').value = dept;
       });
 
       /* checklist editor */
@@ -2179,13 +2115,24 @@ export async function openTaskModal({ task = null, personal = false, clientId = 
         const title = sanitizeText(api.$('#t-title').value, 200);
         if (!title) { toastError('عنوان المهمة مطلوب.'); return; }
 
-        const assignees = canAssign && !personal ? [...selected] : [session.uid];
-        if (!assignees.length) { toastError('يجب اختيار مسؤول واحد على الأقل.'); return; }
-
         const selectedClient = clients.find((c) => c.id === selectedClientId);
         const dueValue = api.$('#t-due').value;
         const startValue = api.$('#t-start').value;
         const workType = api.$('#t-worktype').value;
+
+        // The department's people, re-read when the department changes; kept
+        // as they were when it did not, so nobody added by hand is dropped.
+        const deptSelect = api.$('#t-dept');
+        const department = deptSelect ? deptSelect.value : (task?.department || WORK_TYPES[workType]?.dept || null);
+        const responsibleId = api.$('#t-resp') ? (api.$('#t-resp').value || null) : (task?.responsibleId || null);
+        let assignees = [...selected];
+        if (deptSelect) {
+          const base = department !== task?.department
+            ? membersOf(department, directory).map((u) => u.id)
+            : assignees;
+          assignees = [...new Set([...base, ...(responsibleId ? [responsibleId] : [])])];
+        }
+        if (!assignees.length && !canAssign) assignees = [session.uid];
 
         const payload = {
           title,
@@ -2200,8 +2147,10 @@ export async function openTaskModal({ task = null, personal = false, clientId = 
           dueAt: dueValue ? new Date(dueValue) : null,
           startedAt: startValue ? new Date(startValue) : (task?.startedAt || null),
           checklist: checklist.filter((c) => c.text.trim()),
-          isPersonal: personal || (!canAssign),
+          isPersonal: personal || (!canAssign) || !!task?.isPersonal,
           workType,
+          department,
+          responsibleId,
           imageCount: workType === 'design' ? (Number(api.$('#t-image-count')?.value) || 0) : null,
           videoCount: workType === 'video' ? (Number(api.$('#t-video-count')?.value) || 0) : null,
           videoDuration: workType === 'video' ? sanitizeText(api.$('#t-video-duration')?.value || '', 40) : null,

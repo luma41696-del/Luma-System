@@ -1,0 +1,482 @@
+/**
+ * Adding a task, and finishing a publish.
+ *
+ * A task is handed to a department, not to a person. The form asks for what
+ * the agency actually decides when it books work — what kind of job it is,
+ * for which client, on which day — and leaves the rest optional: a named
+ * person to own it, and a note. Who did it is recorded when it is finished,
+ * whoever in the department that turns out to be.
+ *
+ *   بوست   -> قسم التصميم   (red)
+ *   مونتاج -> قسم المونتاج  (purple)
+ *   تصوير  -> قسم التصوير   (yellow)
+ *   نشر    -> إدارة الحسابات (green)
+ *   تقني   -> قسم IT        (blue)
+ *
+ * Under the hood the department's current members are written into
+ * `assignees`. That is what the security rules, the "my tasks" query and the
+ * notifications already key on, so a department task reaches its people with
+ * no new query and no new rule to read it.
+ */
+
+import { session } from './auth.js';
+import { can, DEPARTMENT_META, membersOf, departmentsOf } from './permissions.js';
+import { $, esc, attr, refreshIcons, avatarHTML } from './utils/dom.js';
+import { toastSuccess, toastError, reportError } from './utils/toast.js';
+import { openModal } from './utils/modal.js';
+import { col, query, orderBy, limit, getMany, getDirectory } from './utils/api.js';
+import { WORK_TYPES, TASK_TYPE_ORDER, PLATFORMS } from './utils/task-model.js';
+import { dayKey, pluralAr } from './utils/format.js';
+import { sanitizeText, sanitizeMultiline } from './utils/sanitize.js';
+import { mountCalendar, dayLabel, shiftKey } from './utils/datepicker.js';
+import { dropdown } from './app.js';
+import { createTask } from './tasks.js';
+
+/**
+ * What the last task was, so the next one starts there. A morning is spent
+ * booking one client's month or one kind of work, and re-picking the same
+ * two things before every line is the friction this form exists to remove.
+ */
+const memory = { type: 'design', clientId: '' };
+
+/** The day a key falls on, at the end of it: due by the close of that day. */
+const endOfDayKey = (key) => (key ? new Date(`${key}T23:59:00`) : null);
+
+/**
+ * The title a task gets when nobody writes one: its kind and its client, the
+ * two things anyone scanning a week needs to read off the row.
+ */
+function autoTitle(type, client, notes) {
+  if (client) return `${type.long} — ${client.name}`;
+  const firstLine = String(notes || '').split('\n')[0].trim();
+  return firstLine ? firstLine.slice(0, 120) : type.long;
+}
+
+/**
+ * Open the add-task dialog.
+ *
+ * @param {object}  [options]
+ * @param {string}  [options.day]       "YYYY-MM-DD" to start on, or 'undated'
+ * @param {string}  [options.type]      work type key to start on
+ * @param {string}  [options.clientId]  client to start on
+ * @param {boolean} [options.personal]  a personal task for the signed-in user
+ * @param {object}  [options.defaults]  a draft (from the assistant) to start from
+ */
+export async function openNewTaskDialog(options = {}) {
+  const defaults = options.defaults || {};
+  const canAssign = can(session.claims, 'tasks.assign') || can(session.claims, 'tasks.create');
+  const personal = options.personal ?? !canAssign;
+
+  const [directory, clients] = await Promise.all([
+    getDirectory().catch(() => []),
+    can(session.claims, 'clients.view')
+      ? getMany(query(col('clients'), orderBy('name'), limit(300))).catch(() => [])
+      : Promise.resolve([])
+  ]);
+  const people = Object.fromEntries(directory.map((u) => [u.id, u]));
+
+  // A draft that names a person but no type is that person's kind of work.
+  let type = options.type || defaults.workType || null;
+  let responsibleId = defaults.responsibleId || (defaults.assignees?.length === 1 ? defaults.assignees[0] : '');
+  if (!type && responsibleId) {
+    const dept = departmentsOf(people[responsibleId] || {})[0];
+    type = TASK_TYPE_ORDER.find((key) => WORK_TYPES[key].dept === dept) || null;
+  }
+  if (!WORK_TYPES[type] || type === 'other') type = memory.type;
+
+  let clientId = options.clientId ?? defaults.clientId ?? memory.clientId;
+  if (clientId && !clients.some((c) => c.id === clientId)) clientId = '';
+
+  let day = options.day === 'undated' ? null
+    : (options.day || (defaults.dueAt ? String(defaults.dueAt).slice(0, 10) : dayKey()));
+  let platforms = new Set(defaults.platforms || []);
+  let added = 0;
+
+  return openModal({
+    title: personal ? 'مهمة شخصية جديدة' : 'مهمة جديدة',
+    subtitle: personal ? 'تظهر لك وحدك ضمن مهامك' : 'تُسند إلى القسم، ويُسجَّل من أنجزها عند الإنهاء',
+    bodyHTML: `
+      <div class="nt">
+        <div class="nt__block">
+          <div class="nt__label">نوع المهمة</div>
+          <div class="nt-types" role="radiogroup" aria-label="نوع المهمة">
+            ${TASK_TYPE_ORDER.map((key) => {
+              const t = WORK_TYPES[key];
+              return `
+                <button type="button" class="nt-type" role="radio" data-type="${attr(key)}"
+                        style="--type:${t.color}">
+                  <span class="nt-type__icon"><i data-lucide="${attr(t.icon)}"></i></span>
+                  <span class="nt-type__name">${esc(t.ar)}</span>
+                  <span class="nt-type__dept">${esc(DEPARTMENT_META[t.dept]?.short || '')}</span>
+                </button>`;
+            }).join('')}
+          </div>
+        </div>
+
+        ${clients.length ? `
+        <div class="nt__block">
+          <div class="nt__label">العميل</div>
+          <button type="button" class="client-picker" id="nt-client"></button>
+        </div>` : ''}
+
+        <div class="nt__block">
+          <div class="nt__label">التاريخ</div>
+          <div class="nt-dates" id="nt-dates"></div>
+          <div class="nt-cal" id="nt-cal" hidden></div>
+        </div>
+
+        <div class="nt__block" id="nt-platforms-block" hidden>
+          <div class="nt__label">المنصات <span class="nt__opt">اختياري</span></div>
+          <div class="chip-select" id="nt-platforms">
+            ${Object.entries(PLATFORMS).map(([key, p]) => `
+              <button type="button" class="chip-toggle" data-platform="${attr(key)}">${esc(p.ar)}</button>`).join('')}
+          </div>
+        </div>
+
+        ${!personal ? `
+        <div class="nt__block">
+          <div class="nt__label">المسؤول <span class="nt__opt">اختياري</span></div>
+          <button type="button" class="client-picker" id="nt-person"></button>
+        </div>` : ''}
+
+        ${defaults.title ? `
+        <div class="nt__block">
+          <label class="nt__label" for="nt-title">العنوان</label>
+          <input class="input" id="nt-title" maxlength="200" value="${attr(defaults.title)}">
+        </div>` : ''}
+
+        <div class="nt__block">
+          <label class="nt__label" for="nt-notes">الملاحظات <span class="nt__opt">اختياري</span></label>
+          <textarea class="textarea" id="nt-notes" rows="3" maxlength="4000"
+                    placeholder="تفاصيل، نص المنشور، أفكار…">${esc(defaults.description || '')}</textarea>
+        </div>
+
+        <div class="nt-summary" id="nt-summary" aria-live="polite"></div>
+      </div>`,
+    footerHTML: `
+      <button class="btn btn--ghost" data-modal-close>إلغاء</button>
+      <button class="btn btn--secondary" id="nt-add-more"><i data-lucide="copy-plus"></i> إضافة وأخرى</button>
+      <button class="btn btn--primary" id="nt-add"><i data-lucide="plus"></i> إضافة المهمة</button>`,
+    onMount: (api) => {
+      const root = api.root;
+      const typeButtons = [...root.querySelectorAll('[data-type]')];
+      const clientBtn = api.$('#nt-client');
+      const personBtn = api.$('#nt-person');
+      const calHost = api.$('#nt-cal');
+      let calendar = null;
+
+      /* ------------------------------------------------------------ type */
+      const paintType = () => {
+        typeButtons.forEach((b) => {
+          const on = b.dataset.type === type;
+          b.classList.toggle('is-on', on);
+          b.setAttribute('aria-checked', String(on));
+        });
+        api.$('#nt-platforms-block').hidden = type !== 'publish';
+        root.querySelector('.nt').style.setProperty('--type', WORK_TYPES[type].color);
+        paintPerson();
+        paintSummary();
+      };
+      typeButtons.forEach((b) => b.addEventListener('click', () => { type = b.dataset.type; paintType(); }));
+
+      /* ---------------------------------------------------------- client */
+      const paintClient = () => {
+        if (!clientBtn) return;
+        const client = clients.find((c) => c.id === clientId);
+        clientBtn.innerHTML = client
+          ? `${avatarHTML({ name: client.name, photoURL: client.logoURL }, 'xs')}
+             <span class="client-picker__name">${esc(client.name)}</span>
+             <i data-lucide="chevron-down" class="client-picker__chevron"></i>`
+          : `<span class="client-picker__placeholder"><i data-lucide="briefcase" class="icon-sm"></i> بدون عميل</span>
+             <i data-lucide="chevron-down" class="client-picker__chevron"></i>`;
+        refreshIcons(clientBtn);
+      };
+      clientBtn?.addEventListener('click', () => {
+        const rows = [
+          `<button type="button" class="dropdown__item" data-act="__none__">
+             <i data-lucide="ban" class="icon-sm"></i> بدون عميل</button>`,
+          ...clients.map((c) => `
+            <button type="button" class="dropdown__item" data-act="${attr(c.id)}">
+              ${avatarHTML({ name: c.name, photoURL: c.logoURL }, 'xs')}
+              <span class="truncate">${esc(c.name)}</span>
+            </button>`)
+        ].join('');
+        dropdown(clientBtn, rows, (act, close) => {
+          clientId = act === '__none__' ? '' : act;
+          paintClient();
+          paintSummary();
+          close();
+        });
+      });
+
+      /* ------------------------------------------------------------ date */
+      const paintDates = () => {
+        const today = dayKey();
+        const quick = [
+          { key: today, label: 'اليوم' },
+          { key: shiftKey(today, 1), label: 'غداً' },
+          { key: shiftKey(today, 2), label: 'بعد غد' }
+        ];
+        const custom = day && !quick.some((q) => q.key === day);
+        api.$('#nt-dates').innerHTML = `
+          ${quick.map((q) => `
+            <button type="button" class="nt-date${q.key === day ? ' is-on' : ''}" data-day="${attr(q.key)}">
+              ${esc(q.label)}</button>`).join('')}
+          <button type="button" class="nt-date nt-date--cal${custom || !calHost.hidden ? ' is-on' : ''}"
+                  id="nt-cal-toggle" aria-expanded="${!calHost.hidden}">
+            <i data-lucide="calendar-days" class="icon-sm"></i>
+            ${esc(custom ? dayLabel(day) : 'يوم آخر')}
+          </button>
+          <button type="button" class="nt-date nt-date--none${day ? '' : ' is-on'}" data-day="">بدون موعد</button>`;
+        refreshIcons(api.$('#nt-dates'));
+      };
+      api.$('#nt-dates').addEventListener('click', (e) => {
+        if (e.target.closest('#nt-cal-toggle')) {
+          calHost.hidden = !calHost.hidden;
+          if (!calHost.hidden && !calendar) {
+            calendar = mountCalendar(calHost, {
+              value: day || dayKey(),
+              onPick: (key) => { day = key; paintDates(); paintSummary(); }
+            });
+          }
+          paintDates();
+          return;
+        }
+        const button = e.target.closest('[data-day]');
+        if (!button) return;
+        day = button.dataset.day || null;
+        calHost.hidden = true;
+        if (day) calendar?.set(day);
+        paintDates();
+        paintSummary();
+      });
+
+      /* ------------------------------------------------------- platforms */
+      root.querySelectorAll('[data-platform]').forEach((chip) => {
+        chip.classList.toggle('is-on', platforms.has(chip.dataset.platform));
+        chip.addEventListener('click', () => {
+          const key = chip.dataset.platform;
+          if (platforms.has(key)) platforms.delete(key); else platforms.add(key);
+          chip.classList.toggle('is-on', platforms.has(key));
+        });
+      });
+
+      /* ---------------------------------------------------------- person */
+      function paintPerson() {
+        if (!personBtn) return;
+        const person = people[responsibleId];
+        personBtn.innerHTML = person
+          ? `${avatarHTML(person, 'xs')}
+             <span class="client-picker__name">${esc(person.displayName)}</span>
+             <i data-lucide="chevron-down" class="client-picker__chevron"></i>`
+          : `<span class="client-picker__placeholder"><i data-lucide="users" class="icon-sm"></i>
+               القسم كاملاً — بدون مسؤول محدد</span>
+             <i data-lucide="chevron-down" class="client-picker__chevron"></i>`;
+        refreshIcons(personBtn);
+      }
+      personBtn?.addEventListener('click', () => {
+        const dept = WORK_TYPES[type].dept;
+        const members = membersOf(dept, directory);
+        const others = directory.filter((u) => u.status !== 'disabled' && !members.includes(u));
+        const row = (u) => `
+          <button type="button" class="dropdown__item" data-act="${attr(u.id)}">
+            ${avatarHTML(u, 'xs')}<span class="truncate">${esc(u.displayName)}</span>
+          </button>`;
+        dropdown(personBtn, `
+          <button type="button" class="dropdown__item" data-act="__none__">
+            <i data-lucide="users" class="icon-sm"></i> القسم كاملاً</button>
+          ${members.length ? `<div class="dropdown__header">${esc(DEPARTMENT_META[dept]?.ar || '')}</div>
+            ${members.map(row).join('')}` : ''}
+          ${others.length ? `<div class="dropdown__header">باقي الفريق</div>${others.map(row).join('')}` : ''}`,
+        (act, close) => {
+          responsibleId = act === '__none__' ? '' : act;
+          paintPerson();
+          paintSummary();
+          close();
+        });
+      });
+
+      /* --------------------------------------------------------- summary */
+      function paintSummary() {
+        const host = api.$('#nt-summary');
+        if (!host) return;
+        const t = WORK_TYPES[type];
+        const dept = DEPARTMENT_META[t.dept];
+        const members = membersOf(t.dept, directory);
+        const when = day ? dayLabel(day) : 'بدون موعد';
+        if (personal) {
+          host.innerHTML = `<i data-lucide="user" class="icon-sm"></i>
+            <span>${esc(t.long)} · ${esc(when)} — لك وحدك</span>`;
+        } else if (!members.length && !responsibleId) {
+          host.innerHTML = `<i data-lucide="alert-triangle" class="icon-sm"></i>
+            <span>لا يوجد موظفون في ${esc(dept?.ar || 'هذا القسم')} بعد. حدّد أقسام الموظفين من ملفاتهم، أو اختر مسؤولاً.</span>`;
+          host.classList.add('is-warn');
+          refreshIcons(host);
+          return;
+        } else {
+          host.innerHTML = `<i data-lucide="send" class="icon-sm"></i>
+            <span>تُسند إلى <strong>${esc(dept?.ar || '')}</strong>
+            ${members.length ? `(${esc(pluralAr(members.length, 'موظف'))})` : ''} · ${esc(when)}</span>`;
+        }
+        host.classList.remove('is-warn');
+        refreshIcons(host);
+      }
+
+      paintType();
+      paintClient();
+      paintDates();
+      paintPerson();
+      paintSummary();
+
+      /* ------------------------------------------------------------- add */
+      const add = async (again) => {
+        const t = WORK_TYPES[type];
+        const client = clients.find((c) => c.id === clientId) || null;
+        const notes = sanitizeMultiline(api.$('#nt-notes').value, 4000);
+        const title = sanitizeText(api.$('#nt-title')?.value || '', 200) || autoTitle(t, client, notes);
+
+        const members = personal ? [] : membersOf(t.dept, directory).map((u) => u.id);
+        const assignees = personal
+          ? [session.uid]
+          : [...new Set([...members, ...(responsibleId ? [responsibleId] : [])])];
+
+        const button = api.$(again ? '#nt-add-more' : '#nt-add');
+        button.classList.add('is-loading');
+        try {
+          await createTask({
+            title,
+            description: notes,
+            workType: type,
+            department: t.dept,
+            responsibleId: personal ? session.uid : (responsibleId || null),
+            platforms: type === 'publish' ? [...platforms] : [],
+            clientId: client?.id || null,
+            clientName: client ? sanitizeText(client.name, 140) : null,
+            status: personal ? 'new' : (assignees.length ? 'assigned' : 'new'),
+            priority: defaults.priority || 'medium',
+            assignees,
+            dueAt: endOfDayKey(day),
+            isPersonal: personal
+          });
+          memory.type = type;
+          memory.clientId = clientId;
+          added += 1;
+
+          if (!again) {
+            toastSuccess(added > 1 ? `أُضيفت ${pluralAr(added, 'مهمة')}.` : 'تمت إضافة المهمة.');
+            api.close();
+            return;
+          }
+          // Same type, client and day; a fresh note for the next one.
+          api.$('#nt-notes').value = '';
+          if (api.$('#nt-title')) api.$('#nt-title').value = '';
+          toastSuccess(`أُضيفت ${pluralAr(added, 'مهمة')} — أضف التالية.`);
+          api.$('#nt-notes').focus();
+        } catch (err) {
+          reportError(err, 'task-add');
+        } finally {
+          button.classList.remove('is-loading');
+        }
+      };
+      api.$('#nt-add').addEventListener('click', () => add(false));
+      api.$('#nt-add-more').addEventListener('click', () => add(true));
+    }
+  });
+}
+
+/* ========================================================================== */
+/* Finishing a publish                                                        */
+/* ========================================================================== */
+
+/**
+ * What went out. Asked when a publish is finished, because "published" with
+ * no number is not something a client's package can be counted against:
+ * a post with five images and a reel are different deliveries.
+ *
+ * Resolves with { posts, images, videos } or null if the person backs out —
+ * in which case the task stays open.
+ */
+export function askPublishCounts(task) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value) => { if (!settled) { settled = true; resolve(value); } };
+    const prev = task?.published || {};
+    let kinds = new Set([
+      ...(prev.videos ? ['video'] : []),
+      ...(prev.posts || !prev.videos ? ['post'] : [])
+    ]);
+
+    openModal({
+      title: 'تسجيل النشر',
+      subtitle: task?.clientName ? `للعميل ${task.clientName}` : (task?.title || ''),
+      size: 'sm',
+      bodyHTML: `
+        <div class="pub">
+          <div class="nt__label">ما الذي نُشر؟</div>
+          <div class="pub-kinds">
+            <button type="button" class="pub-kind" data-kind="post">
+              <i data-lucide="image"></i><span>بوست</span></button>
+            <button type="button" class="pub-kind" data-kind="video">
+              <i data-lucide="video"></i><span>فيديو</span></button>
+          </div>
+
+          <div class="pub-fields" data-for="post">
+            <div class="field">
+              <label class="field__label" for="pub-posts">عدد المنشورات</label>
+              <input class="input ltr" id="pub-posts" type="number" min="0" step="1" inputmode="numeric"
+                     value="${attr(prev.posts ?? 1)}">
+            </div>
+            <div class="field">
+              <label class="field__label" for="pub-images">عدد الصور في المنشورات</label>
+              <input class="input ltr" id="pub-images" type="number" min="0" step="1" inputmode="numeric"
+                     value="${attr(prev.images ?? 1)}">
+              <div class="field__hint">مجموع الصور في كل ما نُشر (الكاروسيل يُحسب بعدد صوره).</div>
+            </div>
+          </div>
+
+          <div class="pub-fields" data-for="video">
+            <div class="field">
+              <label class="field__label" for="pub-videos">عدد الفيديوهات</label>
+              <input class="input ltr" id="pub-videos" type="number" min="0" step="1" inputmode="numeric"
+                     value="${attr(prev.videos ?? 1)}">
+            </div>
+          </div>
+        </div>`,
+      footerHTML: `
+        <button class="btn btn--ghost" data-modal-close>إلغاء</button>
+        <button class="btn btn--success" id="pub-ok"><i data-lucide="check"></i> تأكيد الإنجاز</button>`,
+      onClose: () => finish(null),
+      onMount: (api) => {
+        const paint = () => {
+          api.root.querySelectorAll('[data-kind]').forEach((b) => b.classList.toggle('is-on', kinds.has(b.dataset.kind)));
+          api.root.querySelectorAll('[data-for]').forEach((f) => { f.hidden = !kinds.has(f.dataset.for); });
+        };
+        api.root.querySelectorAll('[data-kind]').forEach((b) => b.addEventListener('click', () => {
+          const k = b.dataset.kind;
+          if (kinds.has(k) && kinds.size > 1) kinds.delete(k); else kinds.add(k);
+          paint();
+        }));
+        paint();
+
+        api.$('#pub-ok').addEventListener('click', () => {
+          const n = (id) => Math.max(0, Math.floor(Number(api.$(id).value) || 0));
+          const result = {
+            posts: kinds.has('post') ? n('#pub-posts') : 0,
+            images: kinds.has('post') ? n('#pub-images') : 0,
+            videos: kinds.has('video') ? n('#pub-videos') : 0
+          };
+          if (!result.posts && !result.videos) {
+            toastError('اذكر عدد المنشورات أو الفيديوهات التي نُشرت.');
+            return;
+          }
+          if (result.posts && !result.images) {
+            toastError('اذكر عدد الصور في المنشورات.');
+            return;
+          }
+          finish(result);
+          api.close();
+        });
+      }
+    });
+  });
+}

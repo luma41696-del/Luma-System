@@ -24,6 +24,7 @@ import {
   formatDate, formatDateTime, formatMinor, toMinor, timeAgo, toDateInput, daysBetween
 } from './utils/format.js';
 import { sanitizeText } from './utils/sanitize.js';
+import { parsePackageQuota } from './utils/task-model.js';
 import { createPagedFeed, mountLoadMore } from './utils/paging.js';
 import { initAssistant, toggleAssistant, assistantAvailable } from './ai-assistant.js';
 import {
@@ -1779,6 +1780,8 @@ export function openContractModal(clients, contract = null, {
   const isEdit = !!contract;
   const form = contract || seed;
   const fromDeal = !isEdit && !!leadId;
+  // The monthly quantities: what was saved, else read off the services list.
+  const quota = { posts: 0, videos: 0, shoots: 0, ...parsePackageQuota(form?.services || []), ...(form?.quota || {}) };
   openModal({
     title: isEdit ? 'تعديل العقد' : fromDeal ? 'عقد من عرض السعر' : 'عقد جديد',
     size: 'lg',
@@ -1825,6 +1828,18 @@ export function openContractModal(clients, contract = null, {
                  placeholder="تصميم، إدارة حسابات، تصوير — افصل بينها بفاصلة">
         </div>
         <div class="field field--full">
+          <label class="field__label">الكمية الشهرية في الباقة</label>
+          <div class="quota-row">
+            <label class="quota-row__item"><span>بوست</span>
+              <input class="input ltr" id="c-q-posts" type="number" min="0" max="999" step="1" value="${quota.posts || ''}"></label>
+            <label class="quota-row__item"><span>فيديو</span>
+              <input class="input ltr" id="c-q-videos" type="number" min="0" max="999" step="1" value="${quota.videos || ''}"></label>
+            <label class="quota-row__item"><span>جلسة تصوير</span>
+              <input class="input ltr" id="c-q-shoots" type="number" min="0" max="999" step="1" value="${quota.shoots || ''}"></label>
+          </div>
+          <div class="field__hint">تظهر في صفحة العميل مقابل ما نُشر وصُوّر فعلاً كل شهر.</div>
+        </div>
+        <div class="field field--full">
           <label class="field__label" for="c-notes">ملاحظات</label>
           <textarea class="textarea" id="c-notes" rows="2" maxlength="2000">${esc(form?.notes || '')}</textarea>
         </div>
@@ -1835,6 +1850,15 @@ export function openContractModal(clients, contract = null, {
         : `<i data-lucide="check"></i> ${isEdit ? 'حفظ' : 'إنشاء العقد'}`}</button>`,
     onMount: (api) => {
       refreshIcons(api.root);
+      // Fill the quantities from the services as they are typed, until someone
+      // types a quantity themselves.
+      let quotaTouched = !!form?.quota;
+      ['posts', 'videos', 'shoots'].forEach((k) => api.$(`#c-q-${k}`).addEventListener('input', () => { quotaTouched = true; }));
+      api.$('#c-services').addEventListener('input', () => {
+        if (quotaTouched) return;
+        const parsed = parsePackageQuota(api.$('#c-services').value.split(/[،,]/));
+        ['posts', 'videos', 'shoots'].forEach((k) => { api.$(`#c-q-${k}`).value = parsed[k] || ''; });
+      });
       api.$('#c-save').addEventListener('click', async () => {
         const clientId = isEdit ? contract.clientId : fromDeal ? seed.clientId : api.$('#c-client').value;
         const title = sanitizeText(api.$('#c-title').value, 200);
@@ -1859,6 +1883,8 @@ export function openContractModal(clients, contract = null, {
             billingCycle: api.$('#c-cycle').value,
             services: api.$('#c-services').value.split(/[،,]/).map((s) => s.trim()).filter(Boolean),
             notes: sanitizeText(api.$('#c-notes').value, 2000),
+            quota: Object.fromEntries(['posts', 'videos', 'shoots'].map((k) =>
+              [k, Math.max(0, Math.floor(Number(api.$(`#c-q-${k}`).value) || 0))])),
             ...(fromDeal ? { quoteId, leadId } : {})
           });
           toastSuccess(isEdit ? 'تم حفظ العقد.' : `تم إنشاء العقد ${result.contractNo}.`);

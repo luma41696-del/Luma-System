@@ -352,6 +352,16 @@ exports.saveContract = onCall(opts, async (request) => {
     .slice(0, 30)
     .map((s) => str(s, { max: 120, required: true, field: 'الخدمة' }));
 
+  // What the package delivers each month — counted on the client's page
+  // against the work done. Optional: without it the client's package stays
+  // as it was set there.
+  const quotaIn = data.quota && typeof data.quota === 'object' ? data.quota : null;
+  const quota = quotaIn
+    ? Object.fromEntries(['posts', 'videos', 'shoots'].map((k) =>
+      [k, Math.min(999, Math.max(0, Math.floor(Number(quotaIn[k]) || 0)))]))
+    : null;
+  const hasQuota = !!quota && (quota.posts + quota.videos + quota.shoots) > 0;
+
   const clientSnap = await db.collection('clients').doc(clientId).get();
   assert(clientSnap.exists, 'العميل غير موجود.');
 
@@ -366,14 +376,25 @@ exports.saveContract = onCall(opts, async (request) => {
     endDate,
     billingCycle,
     notes: str(data.notes, { max: 2000, required: false, field: 'الملاحظات' }),
+    ...(quota ? { quota } : {}),
     updatedAt: FieldValue.serverTimestamp()
   };
+
+  // The client's page reads the package from the client, so the contract's
+  // numbers are copied there each time it is saved.
+  const mirrorPackage = (id) => (hasQuota
+    ? db.collection('clients').doc(clientId).update({
+      package: { title, ...quota, contractId: id, updatedBy: caller.uid },
+      updatedAt: FieldValue.serverTimestamp()
+    }).catch((err) => console.warn('[contracts] package not mirrored', err.message))
+    : null);
 
   if (contractId) {
     const ref = db.collection('contracts').doc(contractId);
     const snap = await ref.get();
     assert(snap.exists, 'العقد غير موجود.');
     await ref.update(payload);
+    await mirrorPackage(contractId);
     await writeAudit({
       action: 'contract.update', caller, targetId: contractId, meta: { clientId }
     });
@@ -415,6 +436,7 @@ exports.saveContract = onCall(opts, async (request) => {
     }
     return allocated.formatted;
   });
+  await mirrorPackage(ref.id);
 
   await writeAudit({
     action: 'contract.create', caller, targetId: ref.id,

@@ -180,6 +180,16 @@ service cloud.firestore {
         allow create: if can('ce');
         allow update, delete: if false;
       }
+      // One screenshot of a page per month, with the numbers read off it.
+      // The picture is kept inline and small (the browser shrinks it first).
+      match /insights/{insightId} {
+        allow read: if can('cv');
+        allow create, update: if can('ce')
+          && request.resource.data.month is string
+          && request.resource.data.month.matches('^[0-9]{4}-[0-9]{2}$')
+          && request.resource.data.get('image', '').size() < 700000;
+        allow delete: if can('ce');
+      }
     }
 
     // ------------------------------------------------------------------ sales
@@ -315,6 +325,13 @@ service cloud.firestore {
       );
     }
 
+    /** `completedBy` names whoever finished the task: a non-manager writes only themself (or clears it on reopening). */
+    function completedBySelfOnly() {
+      return !touches(['completedBy'])
+        || request.resource.data.get('completedBy', null) == null
+        || request.resource.data.completedBy == uid();
+    }
+
     match /tasks/{taskId} {
       allow read: if canSeeTask();
 
@@ -331,13 +348,15 @@ service cloud.firestore {
            );
 
       // Full edit for managers; assignees may only move their own work forward.
+      // Finishing a department's task records who finished it (themself
+      // only) and, for a publish, how many posts, images and videos went out.
       allow update: if active() && (
         can('te') ||
         ( (isAssignee() || isTaskOwner()) && onlyChanged([
             'status', 'progress', 'checklist', 'timeSpentMs', 'startedAt',
             'completedAt', 'lastStatusAt', 'updatedAt', 'attachments', 'watchers',
-            'contributors'
-          ]) && contributorsAppendSelfOnly() )
+            'contributors', 'completedBy', 'completedByName', 'published'
+          ]) && contributorsAppendSelfOnly() && completedBySelfOnly() )
       );
 
       allow delete: if can('tx');

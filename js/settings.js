@@ -7,7 +7,7 @@ import { session, changeOwnPassword } from './auth.js';
 import { mobileTab } from './mobile-link.js';
 import {
   can, isAdmin, PERMISSIONS, PERMISSION_GROUPS, PERMISSION_PRESETS, ROLE_LABELS,
-  JOB_ROLES, DEPARTMENTS, rolesLabel
+  JOB_ROLES, DEPARTMENTS, rolesLabel, departmentsLabel
 } from './permissions.js';
 import {
   $, $$, esc, attr, refreshIcons, render as mount, emptyState, setBusy, avatarHTML, debounce,
@@ -203,7 +203,7 @@ function generalTab(host) {
         <div class="kv"><span class="kv__k">${esc(t('settings.account.titles'))}</span>
           <span class="kv__v">${esc(rolesLabel(session.profile?.roles))}</span></div>
         <div class="kv"><span class="kv__k">${esc(t('settings.account.department'))}</span>
-          <span class="kv__v">${esc(DEPARTMENTS[session.profile?.department] || '—')}</span></div>
+          <span class="kv__v">${esc(departmentsLabel(session.profile || {}))}</span></div>
         <a class="btn btn--secondary btn--block mt-3" href="#/profile">
           <i data-lucide="pencil"></i> ${esc(t('settings.account.editProfile'))}</a>
       </div>

@@ -4,61 +4,64 @@
    ============================================================================= */
 
 /* ------------------------------------------------------------------ fonts */
-/* Cairo, in the six weights the project ships.
-   Two of the weights the stylesheet asks for — 500 and 800 — have no face of
-   their own, so the two nearest cover them by range. Without that the browser
-   would synthesise them by smearing the outlines, which looks muddy in Arabic
-   where letters join. */
+/* Tajawal, in the seven weights the project ships.
+   It has no 600 of its own; Bold covers it by range, so "semibold" text still
+   reads as emphasis instead of the browser smearing Medium into a fake one —
+   which looks muddy in Arabic, where letters join. */
 @font-face {
-  font-family: "Cairo";
-  src: url("../assets/fonts/Cairo-ExtraLight.ttf") format("truetype");
+  font-family: "Tajawal";
+  src: url("../assets/fonts/Tajawal-ExtraLight.ttf") format("truetype");
   font-weight: 200;
   font-style: normal;
   font-display: swap;
 }
 @font-face {
-  font-family: "Cairo";
-  src: url("../assets/fonts/Cairo-Light.ttf") format("truetype");
+  font-family: "Tajawal";
+  src: url("../assets/fonts/Tajawal-Light.ttf") format("truetype");
   font-weight: 300;
   font-style: normal;
   font-display: swap;
 }
 @font-face {
-  font-family: "Cairo";
-  src: url("../assets/fonts/Cairo-Regular.ttf") format("truetype");
+  font-family: "Tajawal";
+  src: url("../assets/fonts/Tajawal-Regular.ttf") format("truetype");
   font-weight: 400;
   font-style: normal;
   font-display: swap;
 }
-/* Carries 500 as well: "medium" emphasis reads as emphasis this way, where
-   falling back to Regular would erase it entirely. */
 @font-face {
-  font-family: "Cairo";
-  src: url("../assets/fonts/Cairo-SemiBold.ttf") format("truetype");
-  font-weight: 500 600;
+  font-family: "Tajawal";
+  src: url("../assets/fonts/Tajawal-Medium.ttf") format("truetype");
+  font-weight: 500;
   font-style: normal;
   font-display: swap;
 }
 @font-face {
-  font-family: "Cairo";
-  src: url("../assets/fonts/Cairo-Bold.ttf") format("truetype");
-  font-weight: 700;
+  font-family: "Tajawal";
+  src: url("../assets/fonts/Tajawal-Bold.ttf") format("truetype");
+  font-weight: 600 700;
   font-style: normal;
   font-display: swap;
 }
-/* And 800, which nineteen headings ask for. */
 @font-face {
-  font-family: "Cairo";
-  src: url("../assets/fonts/Cairo-Black.ttf") format("truetype");
-  font-weight: 800 900;
+  font-family: "Tajawal";
+  src: url("../assets/fonts/Tajawal-ExtraBold.ttf") format("truetype");
+  font-weight: 800;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Tajawal";
+  src: url("../assets/fonts/Tajawal-Black.ttf") format("truetype");
+  font-weight: 900;
   font-style: normal;
   font-display: swap;
 }
 
 :root {
   /* ---------------------------------------------------------- typography */
-  --font-base: "Cairo", "Segoe UI", Tahoma, Arial, sans-serif;
-  --font-num: "Cairo", "Segoe UI", Tahoma, Arial, sans-serif;
+  --font-base: "Tajawal", "Segoe UI", Tahoma, Arial, sans-serif;
+  --font-num: "Tajawal", "Segoe UI", Tahoma, Arial, sans-serif;
 
   --fs-2xs: 0.6875rem;  /* 11px */
   --fs-xs: 0.75rem;     /* 12px */

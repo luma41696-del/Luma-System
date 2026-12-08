@@ -95,6 +95,9 @@ exports.askTaskAssistant = taskAssistant.askTaskAssistant;
 const textPolish = require('./ai/text-polish');
 exports.polishTaskText = textPolish.polishTaskText;
 
+const socialSnapshot = require('./ai/social-snapshot');
+exports.readSocialSnapshot = socialSnapshot.readSocialSnapshot;
+
 const manager = require('./ai/manager');
 exports.askManager = manager.askManager;
 

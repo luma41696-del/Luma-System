@@ -222,6 +222,13 @@ function toGeminiDeclaration(definition) {
  * already validated as belonging to our own storage bucket.
  */
 async function fetchInlineImage(url) {
+  // A data: URL is already the bytes — an upload read once, never stored.
+  const inline = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i.exec(String(url));
+  if (inline) {
+    if (inline[2].length * 0.75 > MAX_IMAGE_BYTES) return null;
+    return { inlineData: { mimeType: inline[1].toLowerCase(), data: inline[2] } };
+  }
+
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8_000);
   try {

@@ -9,7 +9,8 @@
 
 import { session } from './auth.js';
 import {
-  can, isAdmin, JOB_ROLES, DEPARTMENTS, PERMISSIONS, PERMISSION_GROUPS,
+  can, isAdmin, JOB_ROLES, DEPARTMENTS, DEPARTMENT_META, PERMISSIONS, PERMISSION_GROUPS,
+  departmentsOf, departmentsLabel, departmentBadge,
   PERMISSION_PRESETS, rolesLabel, ROLE_LABELS, permsToCodes
 } from './permissions.js';
 import {
@@ -19,7 +20,7 @@ import { toastSuccess, toastError, reportError } from './utils/toast.js';
 import { openModal, confirmDialog } from './utils/modal.js';
 import {
   col, ref, query, where, orderBy, limit, onSnapshot, getOne, getMany,
-  updateDoc, callFn, ts
+  updateDoc, callFn, ts, arrayUnion
 } from './utils/api.js';
 import {
   summarize, dailySeries, monthlySeries, sortTasks, isOverdue, TASK_STATUSES,
@@ -209,7 +210,9 @@ function headerHTML(profile, state, isSelf) {
             ${(profile.roles || []).map((r) => `
               <span class="badge" style="color:${JOB_ROLES[r]?.color || 'inherit'}">
                 ${esc(JOB_ROLES[r]?.ar || r)}</span>`).join('')}
-            <span class="badge">${esc(DEPARTMENTS[profile.department] || 'بدون قسم')}</span>
+            ${departmentsOf(profile).length
+              ? departmentsOf(profile).map((k) => departmentBadge(k)).join('')
+              : '<span class="badge">بدون قسم</span>'}
             <span class="badge badge--brand">${esc(ROLE_LABELS[profile.accountRole] || 'موظف')}</span>
           </div>
         </div>
@@ -408,7 +411,7 @@ function renderOverview(host, profile, stats, tasks, isSelf) {
       <div class="flex-col gap-4">
         <div class="card">
           <div class="card__head"><div class="card__title"><i data-lucide="user"></i> معلومات إضافية</div></div>
-          <div class="kv"><span class="kv__k">القسم</span><span class="kv__v">${esc(DEPARTMENTS[profile.department] || '—')}</span></div>
+          <div class="kv"><span class="kv__k">القسم</span><span class="kv__v">${esc(departmentsLabel(profile))}</span></div>
           <div class="kv"><span class="kv__k">إجازات مستخدمة هذا الشهر</span>
             <span class="kv__v num">${profile.leave?.usedThisMonth ?? 0} يوم</span></div>
           <div class="kv"><span class="kv__k">الوقت المسجّل</span>
@@ -957,12 +960,14 @@ function openProfileEditor(profile, isSelf) {
           <input class="input" id="pe-birthday" type="date" value="${attr(profile.birthday || '')}">
         </div>
         ${canEditAll ? `
-        <div class="field">
-          <label class="field__label" for="pe-dept">القسم</label>
-          <select class="select" id="pe-dept">
-            ${Object.entries(DEPARTMENTS).map(([k, v]) => `
-              <option value="${k}" ${profile.department === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}
-          </select>
+        <div class="field field--full">
+          <label class="field__label">الأقسام</label>
+          <div class="chip-select" id="pe-depts">
+            ${Object.entries(DEPARTMENT_META).map(([k, meta]) => `
+              <button type="button" class="chip-toggle${departmentsOf(profile).includes(k) ? ' is-on' : ''}"
+                      data-dept="${k}">${esc(meta.ar)}</button>`).join('')}
+          </div>
+          <div class="field__hint">مهام القسم تصل لكل موظفيه، ويُسجَّل من أنجز كل مهمة.</div>
         </div>
         <div class="field">
           <label class="field__label" for="pe-join">تاريخ المباشرة</label>
@@ -987,6 +992,13 @@ function openProfileEditor(profile, isSelf) {
       <button class="btn btn--primary" id="pe-save">حفظ</button>`,
     onMount: (api) => {
       refreshIcons(api.root);
+      const depts = new Set(departmentsOf(profile));
+      api.root.querySelectorAll('[data-dept]').forEach((chip) => chip.addEventListener('click', () => {
+        const key = chip.dataset.dept;
+        if (depts.has(key)) depts.delete(key);
+        else depts.add(key);
+        chip.classList.toggle('is-on', depts.has(key));
+      }));
       api.$('#pe-save').addEventListener('click', async () => {
         const phone = api.$('#pe-phone').value.trim();
         const email = api.$('#pe-email').value.trim();
@@ -1002,7 +1014,8 @@ function openProfileEditor(profile, isSelf) {
         if (canEditAll) {
           const name = sanitizeText(api.$('#pe-name').value, 120);
           if (name) { patch.displayName = name; patch.displayNameLower = name.toLowerCase(); }
-          patch.department = api.$('#pe-dept').value;
+          patch.departments = [...depts];
+          patch.department = patch.departments[0] || profile.department || 'admin';
           patch.joinDate = api.$('#pe-join').value || null;
           patch.notes = sanitizeText(api.$('#pe-notes').value, 2000);
         } else {
@@ -1013,6 +1026,14 @@ function openProfileEditor(profile, isSelf) {
         setBusy(button, true);
         try {
           await updateDoc(ref('users', profile.id), patch);
+          // Someone joining a department picks up the work already waiting
+          // there; tasks only carry the people who were in it when they were
+          // made. Best effort — the profile is saved either way.
+          if (patch.departments) {
+            const added = patch.departments.filter((k) => !departmentsOf(profile).includes(k));
+            if (added.length) await joinDepartmentTasks(profile.id, added).catch((err) =>
+              console.warn('[luma] department tasks not synced', err?.code || err));
+          }
           toastSuccess('تم حفظ البيانات.');
           api.close();
         } catch (err) { reportError(err, 'profile-edit'); }
@@ -1020,6 +1041,23 @@ function openProfileEditor(profile, isSelf) {
       });
     }
   });
+}
+
+/**
+ * Add a person to the open tasks of departments they have just joined.
+ * Needs the task-editing permission, which whoever edits profiles has.
+ */
+async function joinDepartmentTasks(uid, departments) {
+  if (!can(session.claims, 'tasks.editAll')) return;
+  const open = await getMany(query(
+    col('tasks'), where('department', 'in', departments.slice(0, 10)), limit(300)
+  ));
+  const pending = open.filter((task) =>
+    !task.deleted && !task.isPersonal
+    && !['completed', 'cancelled'].includes(task.status)
+    && !(task.assignees || []).includes(uid));
+  await Promise.all(pending.map((task) =>
+    updateDoc(ref('tasks', task.id), { assignees: arrayUnion(uid), updatedAt: ts() })));
 }
 
 /**

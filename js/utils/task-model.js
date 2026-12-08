@@ -34,12 +34,123 @@ export const PRIORITIES = {
 
 export const OPEN_STATUSES = ['new', 'assigned', 'inprogress', 'waiting', 'review'];
 
-/** What kind of deliverable a task produces, so its output can be counted. */
+/**
+ * What kind of work a task is. The type decides three things: the department
+ * it goes to, the colour it is drawn in everywhere, and what is counted when
+ * it is finished (a publish records how many posts, images and videos went
+ * out; a shoot counts as one session against the client's package).
+ *
+ * `design` and `video` keep their old keys so tasks written before the types
+ * were renamed still read as a post and an edit.
+ */
 export const WORK_TYPES = {
-  design: { ar: 'تصميم جرافيك', icon: 'image' },
-  video:  { ar: 'إنتاج فيديو',  icon: 'video' },
-  other:  { ar: 'أخرى',         icon: 'briefcase' }
+  design:  { ar: 'بوست',   long: 'تصميم بوست',   icon: 'image',        color: '#EF4444', dept: 'design' },
+  video:   { ar: 'مونتاج', long: 'مونتاج فيديو', icon: 'clapperboard', color: '#8B5CF6', dept: 'editing' },
+  shoot:   { ar: 'تصوير',  long: 'جلسة تصوير',   icon: 'camera',       color: '#EAB308', dept: 'photography' },
+  publish: { ar: 'نشر',    long: 'نشر محتوى',    icon: 'send',         color: '#22C55E', dept: 'accounts' },
+  it:      { ar: 'تقني',   long: 'مهمة تقنية',   icon: 'cpu',          color: '#3B82F6', dept: 'it' },
+  other:   { ar: 'أخرى',   long: 'مهمة أخرى',    icon: 'briefcase',    color: '#94A3B8', dept: null }
 };
+
+/** The types offered when adding a task, in the order they are shown. */
+export const TASK_TYPE_ORDER = ['design', 'video', 'shoot', 'publish', 'it'];
+
+/** A task's type, falling back to "other" for anything unknown or unset. */
+export function typeOf(task = {}) {
+  return WORK_TYPES[task.workType] || WORK_TYPES.other;
+}
+
+/** The department a task belongs to: its own, or the one its type implies. */
+export function departmentOfTask(task = {}) {
+  return task.department || WORK_TYPES[task.workType]?.dept || null;
+}
+
+/** Where a publish can go out. Stored as keys on the task. */
+export const PLATFORMS = {
+  instagram: { ar: 'إنستغرام', icon: 'instagram' },
+  facebook:  { ar: 'فيسبوك',   icon: 'facebook' },
+  tiktok:    { ar: 'تيك توك',  icon: 'music-2' },
+  snapchat:  { ar: 'سناب شات', icon: 'ghost' },
+  linkedin:  { ar: 'لينكدإن',  icon: 'linkedin' },
+  x:         { ar: 'X',        icon: 'twitter' },
+  youtube:   { ar: 'يوتيوب',   icon: 'youtube' }
+};
+
+/**
+ * What a finished task contributes to its client's package — the numbers the
+ * package page, the client report and the publishing schedule all add up.
+ *
+ *   posts / images / videos  went out in a publish (counted from what was
+ *                            entered when it was finished)
+ *   shoots                   a finished shoot is one session
+ *   designs / edits          finished production work, before publishing
+ */
+export function outputOf(task = {}) {
+  const out = { posts: 0, images: 0, videos: 0, shoots: 0, designs: 0, edits: 0 };
+  if (task.status !== 'completed') return out;
+  const n = (value) => Math.max(0, Number(value) || 0);
+  if (task.workType === 'publish') {
+    out.posts = n(task.published?.posts);
+    out.images = n(task.published?.images);
+    out.videos = n(task.published?.videos);
+  } else if (task.workType === 'shoot') {
+    out.shoots = n(task.shootCount) || 1;
+  } else if (task.workType === 'design') {
+    out.designs = n(task.imageCount) || 1;
+  } else if (task.workType === 'video') {
+    out.edits = n(task.videoCount) || 1;
+  }
+  return out;
+}
+
+/** outputOf, summed over many tasks. */
+export function sumOutput(tasks = []) {
+  const total = { posts: 0, images: 0, videos: 0, shoots: 0, designs: 0, edits: 0 };
+  for (const task of tasks) {
+    const out = outputOf(task);
+    for (const key of Object.keys(total)) total[key] += out[key];
+  }
+  return total;
+}
+
+/** "YYYY-MM" for a date, in the office's timezone (via dayKey). */
+export function monthKeyOf(value) {
+  const ms = toMillis(value);
+  return ms ? dayKey(ms).slice(0, 7) : null;
+}
+
+/**
+ * The month a task's work belongs to: when it was finished if it was, else
+ * when it is due. A post published on the 2nd for last month's plan still
+ * counts on the day it went out — that is when the client saw it.
+ */
+export function taskMonth(task = {}) {
+  return monthKeyOf(task.completedAt) || monthKeyOf(task.dueAt) || monthKeyOf(task.createdAt);
+}
+
+/**
+ * Package quotas read out of a contract's service lines.
+ *
+ * Contracts and quotations are written as prose ("12 تصميم سوشيال ميديا",
+ * "4 فيديو ريلز", "جلسة تصوير شهرية"), so the numbers are found in the words.
+ * This is a starting point for the form, never the final word: the person
+ * setting up the package sees it and corrects it.
+ */
+export function parsePackageQuota(services = []) {
+  const quota = { posts: 0, videos: 0, shoots: 0 };
+  const lines = (Array.isArray(services) ? services : String(services || '').split(/[\n،,]/))
+    .map((line) => String(line || '').trim())
+    .filter(Boolean);
+  const digits = (text) => text.replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
+  for (const raw of lines) {
+    const line = digits(raw);
+    const count = Number(line.match(/\d+/)?.[0]) || 0;
+    if (/تصوير|جلس[ةه]/.test(line)) quota.shoots += count || 1;
+    else if (/فيديو|ريلز|reels?|موشن|مونتاج/i.test(line)) quota.videos += count || 1;
+    else if (/تصميم|بوست|منشور|post|ستوري|story/i.test(line)) quota.posts += count || 0;
+  }
+  return quota;
+}
 
 export function statusLabel(status) { return TASK_STATUSES[status]?.ar || status; }
 export function priorityLabel(priority) { return PRIORITIES[priority]?.ar || priority; }
@@ -308,6 +419,8 @@ export function filterTasks(tasks, filters = {}) {
     if (filters.priority && filters.priority !== 'all' && task.priority !== filters.priority) return false;
     if (filters.assignee && filters.assignee !== 'all' && !(task.assignees || []).includes(filters.assignee)) return false;
     if (filters.client && filters.client !== 'all' && task.clientId !== filters.client) return false;
+    if (filters.department && filters.department !== 'all' && departmentOfTask(task) !== filters.department) return false;
+    if (filters.type && filters.type !== 'all' && (task.workType || 'other') !== filters.type) return false;
     if (filters.creator && filters.creator !== 'all' && task.createdBy !== filters.creator) return false;
     if (filters.project && filters.project !== 'all' && task.project !== filters.project) return false;
     if (filters.role && filters.role !== 'all' && !(task.roleTags || []).includes(filters.role)) return false;

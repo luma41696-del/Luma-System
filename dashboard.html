@@ -9,9 +9,14 @@
 
   <link rel="icon" type="image/png" href="assets/logo/favicon.png">
   <link rel="apple-touch-icon" href="assets/logo/apple-touch-icon.png">
-  <link rel="preload" as="font" type="font/ttf" href="assets/fonts/Cairo-Regular.ttf" crossorigin>
-  <link rel="preload" as="font" type="font/ttf" href="assets/fonts/Cairo-Bold.ttf" crossorigin>
-  <link rel="preload" as="font" type="font/ttf" href="assets/fonts/Cairo-SemiBold.ttf" crossorigin>
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="لوما">
+  <link rel="preload" as="font" type="font/ttf" href="assets/fonts/Tajawal-Regular.ttf" crossorigin>
+  <link rel="preload" as="font" type="font/ttf" href="assets/fonts/Tajawal-Bold.ttf" crossorigin>
+  <link rel="preload" as="font" type="font/ttf" href="assets/fonts/Tajawal-Medium.ttf" crossorigin>
 
   <link rel="stylesheet" href="css/variables.css">
   <link rel="stylesheet" href="css/global.css">
@@ -20,6 +25,8 @@
   <link rel="stylesheet" href="css/rtl.css">
   <link rel="stylesheet" href="css/print.css">
   <link rel="stylesheet" href="css/responsive.css">
+  <!-- Last: its phone layout replaces responsive.css's where both speak. -->
+  <link rel="stylesheet" href="css/features.css">
 
   <!-- Restore the saved theme and language before first paint to avoid a flash. -->
   <script>
@@ -157,6 +164,9 @@
         </div>
 
         <div class="topbar__actions">
+          <button class="topbar__icon-btn topbar__search-btn" id="search-toggle" aria-label="بحث" title="بحث">
+            <i data-lucide="search"></i>
+          </button>
           <button class="topbar__icon-btn" id="quick-add" aria-label="إضافة سريعة" title="إضافة سريعة"
                   data-i18n-aria-label="topbar.quickAdd" data-i18n-title="topbar.quickAdd">
             <i data-lucide="plus"></i>
@@ -198,6 +208,21 @@
   <button class="mobile-fab" id="mobile-fab" aria-label="إضافة سريعة" data-i18n-aria-label="topbar.quickAdd">
     <i data-lucide="plus"></i>
   </button>
+
+  <!-- Phones: the five places used most, with the new task in the middle.
+       "المزيد" opens the full menu (the sidebar, as a drawer). -->
+  <nav class="bottom-nav" id="bottom-nav" aria-label="التنقل السريع">
+    <a class="bottom-nav__item" href="#/" data-bnav="home">
+      <i data-lucide="house"></i><span data-i18n="nav.home">الرئيسية</span></a>
+    <a class="bottom-nav__item" href="#/my-tasks" data-bnav="tasks" id="bnav-tasks">
+      <i data-lucide="check-square"></i><span id="bnav-tasks-label">مهامي</span></a>
+    <button type="button" class="bottom-nav__add" id="bnav-add" aria-label="مهمة جديدة">
+      <i data-lucide="plus"></i></button>
+    <a class="bottom-nav__item" href="#/publishing" data-bnav="publishing">
+      <i data-lucide="calendar-range"></i><span>النشر</span></a>
+    <button type="button" class="bottom-nav__item" id="bnav-more" data-bnav="more">
+      <i data-lucide="layout-grid"></i><span>المزيد</span></button>
+  </nav>
 
   <div class="toast-host" role="status" aria-live="polite"></div>
 

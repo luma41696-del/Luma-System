@@ -11,7 +11,7 @@
  */
 
 import { session } from './auth.js';
-import { can, DEPARTMENTS } from './permissions.js';
+import { can, DEPARTMENTS, departmentsLabel } from './permissions.js';
 import {
   $, $$, esc, attr, refreshIcons, render as mount, emptyState, avatarHTML, avatarWithPresence,
   debounce, on, setBusy
@@ -577,7 +577,7 @@ export async function render(container, ctx) {
               ${avatarHTML(u)}
               <div class="list-row__body">
                 <div class="list-row__title">${esc(u.displayName)}</div>
-                <div class="list-row__sub">${esc(DEPARTMENTS[u.department] || '')}</div>
+                <div class="list-row__sub">${esc(departmentsLabel(u, ''))}</div>
               </div>
             </button>`).join('') || '<div class="text-muted fs-sm">لا نتائج.</div>';
           $$('[data-pick]', api.root).forEach((b) => b.addEventListener('click', async () => {

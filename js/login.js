@@ -13,6 +13,7 @@ import { $, setBusy, refreshIcons, bootIcons, esc } from './utils/dom.js';
 import { toastSuccess, toastError, errorMessage } from './utils/toast.js';
 import { checkPassword, isValidUsername, normalizeUsername } from './utils/sanitize.js';
 import { t, applyStaticI18n } from './utils/i18n.js';
+import { initPwa } from './pwa.js';
 
 const DASHBOARD = 'dashboard.html';
 
@@ -55,6 +56,7 @@ function nextTarget() {
 /* ------------------------------------------------------------- bootstrap */
 
 bootIcons();
+initPwa();
 $('#year').textContent = new Date().getFullYear();
 
 const remembered = rememberedUsername();

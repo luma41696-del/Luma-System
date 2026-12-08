@@ -4,7 +4,7 @@
  */
 
 import { session } from './auth.js';
-import { can, rolesLabel, JOB_ROLES, DEPARTMENTS } from './permissions.js';
+import { can, rolesLabel, JOB_ROLES, DEPARTMENTS, departmentsOf, departmentBadge } from './permissions.js';
 import {
   $, $$, esc, attr, refreshIcons, render as mount, emptyState, avatarWithPresence, avatarHTML, debounce
 } from './utils/dom.js';
@@ -88,7 +88,7 @@ export async function render(container) {
     const rows = directory.filter((u) => {
       const state = statuses[u.id]?.state || 'offline';
       if (filters.search && !u.displayName.toLowerCase().includes(filters.search)) return false;
-      if (filters.department !== 'all' && u.department !== filters.department) return false;
+      if (filters.department !== 'all' && !departmentsOf(u).includes(filters.department)) return false;
       if (filters.role !== 'all' && !(u.roles || []).includes(filters.role)) return false;
       if (filters.state !== 'all' && state !== filters.state) return false;
       return true;
@@ -138,6 +138,7 @@ export async function render(container) {
                   ? `<span class="num text-muted">(${esc(formatDuration(Date.now() - breakStart))})</span>` : ''}
               </div>
               <div class="tag-list mt-2">
+                ${departmentsOf(u).map((k) => departmentBadge(k, { short: true })).join('')}
                 ${(u.roles || []).slice(0, 2).map((r) => `
                   <span class="badge" style="color:${JOB_ROLES[r]?.color || 'inherit'}">
                     ${esc(JOB_ROLES[r]?.ar || r)}</span>`).join('')}

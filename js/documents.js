@@ -7,7 +7,7 @@
  */
 
 import { session } from './auth.js';
-import { can, rolesLabel, DEPARTMENTS } from './permissions.js';
+import { can, rolesLabel, departmentsLabel } from './permissions.js';
 import {
   $, $$, esc, attr, refreshIcons, render as mount, emptyState, avatarHTML, setBusy, on
 } from './utils/dom.js';
@@ -374,7 +374,7 @@ async function renderDetail(container, requestId) {
             </a>
             <div class="list-divider"></div>
             <div class="kv"><span class="kv__k">القسم</span>
-              <span class="kv__v">${esc(DEPARTMENTS[employee?.department] || '—')}</span></div>
+              <span class="kv__v">${esc(departmentsLabel(employee || {}))}</span></div>
             <div class="kv"><span class="kv__k">رصيد الإجازات المتبقي</span>
               <span class="kv__v num">${employee?.leave?.remaining ?? '—'} يوم</span></div>
           </div>
@@ -437,7 +437,7 @@ async function renderDetail(container, requestId) {
       {
         ...employee,
         rolesLabel: rolesLabel(employee?.roles),
-        departmentLabel: DEPARTMENTS[employee?.department]
+        departmentLabel: departmentsLabel(employee || {}, '')
       },
       decider || {}
     );
