@@ -1381,7 +1381,6 @@ export function buildSalaryReceiptSheet(d) {
   return sheet(
     sheetHeader({
       title: 'سند استلام راتب',
-      number: d.number || '',
       dateLabel: 'تاريخ الاستلام',
       date: d.receivedOn || new Date(),
       meta: [['عن شهر', d.monthLabel]],
@@ -1439,10 +1438,11 @@ export function buildSalaryReceiptSheet(d) {
 
       ${signatures([
         { role: 'الموظف', name: d.employeeName || '' },
-        { role: 'المسؤول', name: d.issuerName || '' }
+        { role: 'المحاسب', name: d.issuerName || '' }
       ])}
     `,
-    sheetFooter(),
+    // No "صادر عن … بتاريخ" stamp on the receipt: the date it was received is on the page.
+    sheetFooter({ stamp: false }),
     { variant: 'receipt' }
   );
 }

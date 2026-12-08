@@ -438,6 +438,9 @@ function openSalaryReceipt(directory) {
     .sort((a, b) => (a.displayName || '').localeCompare(b.displayName || '', 'ar'));
   if (!staff.length) { toastError('لا يوجد موظفون بعد.'); return; }
 
+  // The accountant signs the receipt: prefilled from whoever holds that role.
+  const accountant = staff.find((u) => (u.roles || []).includes('accountant'));
+
   const money = (id, label) => `
     <div class="field">
       <label class="field__label" for="sr-${id}">${esc(label)}</label>
@@ -509,12 +512,8 @@ function openSalaryReceipt(directory) {
           <input class="input" id="sr-date" type="date" value="${attr(toDateInput(new Date()))}">
         </div>
         <div class="field">
-          <label class="field__label" for="sr-no">رقم السند (اختياري)</label>
-          <input class="input ltr" id="sr-no" maxlength="30">
-        </div>
-        <div class="field">
-          <label class="field__label" for="sr-issuer">المسؤول عن التسليم</label>
-          <input class="input" id="sr-issuer" maxlength="120" value="${attr(session.profile?.displayName || '')}">
+          <label class="field__label" for="sr-issuer">المحاسب</label>
+          <input class="input" id="sr-issuer" maxlength="120" value="${attr(accountant?.displayName || '')}">
         </div>
       </div>`,
     footerHTML: `
@@ -609,7 +608,6 @@ function openSalaryReceipt(directory) {
         const v = (id) => api.$(`#sr-${id}`).value.trim();
         const person = staff.find((u) => u.id === v('emp'));
         return buildSalaryReceiptSheet({
-          number: v('no'),
           employeeName: person?.displayName || '',
           nationalId: v('nid'),
           jobTitle: v('job'),
