@@ -21,7 +21,7 @@ import { openModal, confirmDialog } from './utils/modal.js';
 import {
   col, query, where, orderBy, limit, onSnapshot, getOne, getMany, getDirectory, callFn
 } from './utils/api.js';
-import { formatMinor, toDateInput, AR_MONTHS, dayKey } from './utils/format.js';
+import { formatMinor, toDateInput, dayKey, monthTitle } from './utils/format.js';
 import { dinarsInWords } from './utils/arabic-words.js';
 import { clientTasksQuery } from './utils/task-model.js';
 import {
@@ -422,7 +422,7 @@ const RECEIPT_DEDUCTIONS = [
 
 const monthName = (key) => {
   const [y, m] = String(key || '').split('-').map(Number);
-  return y && m ? `${AR_MONTHS[m - 1]} ${y}` : '';
+  return y && m ? monthTitle(y, m - 1) : '';
 };
 
 /**

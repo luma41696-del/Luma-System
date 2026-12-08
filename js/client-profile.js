@@ -24,7 +24,7 @@ import {
   outputOf, sumOutput
 } from './utils/task-model.js';
 import {
-  formatDate, formatDateTime, timeAgo, formatBytes, toMillis, AR_MONTHS
+  formatDate, formatDateTime, timeAgo, formatBytes, toMillis, monthTitle
 } from './utils/format.js';
 import {
   buildClientReportSheet, primeCompanyProfile, downloadPdf, printSheet
@@ -1001,7 +1001,7 @@ export function openMonthlyReport(client, tasks, people) {
           clientName: client.name,
           contactPerson: client.contactPerson || '',
           packageName: (client.services || []).map((s) => SERVICES[s] || s).join('، '),
-          monthLabel: `${AR_MONTHS[period.month - 1]} ${period.year}`,
+          monthLabel: monthTitle(period.year, period.month - 1),
           completed: done.map((t) => ({
             title: t.title,
             typeLabel: WORK_TYPES[t.workType]?.ar || '',

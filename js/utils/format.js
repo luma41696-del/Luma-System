@@ -316,3 +316,11 @@ export function daysBetween(from, to) {
   if (!a || !b) return 0;
   return Math.floor((b - a) / 86_400_000) + 1;
 }
+
+/**
+ * A month as its number and year, for titles — "شهر 11 — 2026". Days keep
+ * their names ("الأحد 8 كانون الأول"); the month on its own reads as a number.
+ * @param {number} year
+ * @param {number} monthIndex  0 = January
+ */
+export const monthTitle = (year, monthIndex) => `شهر ${monthIndex + 1} — ${year}`;

@@ -1046,3 +1046,61 @@ html[dir="rtl"] .week-task.is-owned.is-late { box-shadow: inset -3px 0 0 var(--d
 @media print {
   .bottom-nav, .install-card { display: none !important; }
 }
+
+/* ------------------------------------------------------- calendar: work */
+
+/* A task is drawn in its kind's colour (--ev), the same colour everywhere it
+   appears: design red, shoot yellow, edit purple, publish green. */
+.cal-event.cal-event--work {
+  background: color-mix(in srgb, var(--ev) 18%, transparent);
+  color: color-mix(in srgb, var(--ev) 80%, var(--text-primary));
+  border-inline-start: 3px solid var(--ev);
+}
+[data-theme="light"] .cal-event.cal-event--work {
+  color: color-mix(in srgb, var(--ev) 85%, #000);
+}
+.cal-event.cal-event--work.is-late { box-shadow: inset 0 0 0 1px var(--danger); }
+.stat__icon.is-work {
+  background: color-mix(in srgb, var(--ev) 16%, transparent);
+  color: var(--ev);
+}
+
+/* "+N أخرى" under a month cell: opens the whole day. */
+.cal-more {
+  align-self: flex-start;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: var(--fs-2xs);
+  font-weight: 700;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.cal-more:hover { color: var(--text-primary); background: var(--bg-hover); }
+
+/* The day's list in its dialog. */
+.day-list { display: flex; flex-direction: column; gap: 6px; }
+.day-list__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-inset);
+  border: 1px solid var(--border-soft);
+  border-inline-start: 3px solid var(--ev, var(--brand));
+  color: var(--text-primary);
+  text-align: start;
+  cursor: pointer;
+}
+.day-list__item:hover { background: var(--bg-hover); }
+.day-list__icon { width: 18px; height: 18px; flex: none; color: var(--ev, var(--text-muted)); }
+.day-list__body { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.day-list__title {
+  font-weight: 700;
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.day-list__sub { font-size: var(--fs-xs); color: var(--text-muted); }

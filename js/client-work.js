@@ -26,7 +26,7 @@ import {
   WORK_TYPES, PLATFORMS as PUBLISH_PLATFORMS, typeOf, outputOf, sumOutput, taskMonth,
   monthKeyOf, parsePackageQuota, isOpen, isOverdue, statusLabel
 } from './utils/task-model.js';
-import { AR_MONTHS, AR_DAYS, AR_DAYS_SHORT, dayKey, formatDate, toMillis } from './utils/format.js';
+import { AR_DAYS, AR_DAYS_SHORT, dayKey, formatDate, toMillis, monthTitle } from './utils/format.js';
 import { sanitizeText } from './utils/sanitize.js';
 import { compressImage, pickFiles } from './utils/upload.js';
 import { lineChart } from './utils/charts.js';
@@ -45,7 +45,7 @@ export function shiftMonth(key, step) {
 
 export function monthLabel(key) {
   const [y, m] = key.split('-').map(Number);
-  return `${AR_MONTHS[m - 1]} ${y}`;
+  return monthTitle(y, m - 1);
 }
 
 /** ◀ month ▶, with a "this month" shortcut when away from it. */

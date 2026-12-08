@@ -11,7 +11,7 @@
  */
 
 import { esc, attr, refreshIcons } from './dom.js';
-import { AR_MONTHS, AR_DAYS_SHORT, dayKey } from './format.js';
+import { AR_MONTHS, AR_DAYS_SHORT, dayKey, monthTitle } from './format.js';
 
 const pad = (n) => String(n).padStart(2, '0');
 
@@ -91,7 +91,7 @@ export function mountCalendar(host, { value = dayKey(), onPick, marks = {} } = {
         <div class="dp__head">
           <button type="button" class="dp__nav" data-dp-nav="-1" aria-label="الشهر السابق">
             <i data-lucide="chevron-right"></i></button>
-          <div class="dp__title">${esc(AR_MONTHS[month])} <span class="num">${year}</span></div>
+          <div class="dp__title">${esc(monthTitle(year, month))}</div>
           <button type="button" class="dp__nav" data-dp-nav="1" aria-label="الشهر التالي">
             <i data-lucide="chevron-left"></i></button>
         </div>

@@ -22,10 +22,12 @@ import {
 import {
   AR_MONTHS, AR_DAYS, AR_DAYS_SHORT, formatDate, formatTime, formatDateTime,
   toMillis, toDate, toDateTimeInput, startOfMonth, startOfWeek, startOfDay,
-  endOfDay, addDays, weekdayIndex, dayKey, isToday
+  endOfDay, addDays, weekdayIndex, dayKey, isToday, monthTitle
 } from './utils/format.js';
 import { sanitizeText, sanitizeMultiline } from './utils/sanitize.js';
-import { TASK_STATUSES, isOverdue, myTasksQuery, allTasksQuery, watchTasks } from './utils/task-model.js';
+import {
+  TASK_STATUSES, TASK_TYPE_ORDER, WORK_TYPES, typeOf, isOverdue, myTasksQuery, allTasksQuery, watchTasks
+} from './utils/task-model.js';
 import { attachManagerAssistant } from './manager-ai.js';
 import { buildSuggestions } from './ai-suggestions.js';
 import { openDraft } from './ai-draft.js';
@@ -38,6 +40,15 @@ export const EVENT_TYPES = {
   event:    { ar: 'حدث',          cls: 'meeting',  icon: 'calendar' },
   birthday: { ar: 'عيد ميلاد',    cls: 'birthday', icon: 'cake' }
 };
+
+/** A task is drawn in its kind's colour: design red, shoot yellow, edit purple, publish green. */
+function toneOf(e) {
+  return e.work ? ` style="--ev:${e.work.color}"` : '';
+}
+
+function iconOf(e) {
+  return e.work?.icon || EVENT_TYPES[e.type]?.icon || 'calendar';
+}
 
 export async function render(container, ctx) {
   const unsubs = [];
@@ -127,7 +138,12 @@ export async function render(container, ctx) {
       <div id="cal-body">${'<div class="skeleton skeleton--row"></div>'.repeat(5)}</div>
 
       <div class="legend mt-4">
-        ${Object.entries(EVENT_TYPES).map(([, v]) => `
+        ${TASK_TYPE_ORDER.map((k) => `
+          <span class="legend__item">
+            <span class="legend__swatch cal-event cal-event--work" style="--ev:${WORK_TYPES[k].color};padding:0"></span>
+            ${esc(WORK_TYPES[k].ar)}
+          </span>`).join('')}
+        ${Object.entries(EVENT_TYPES).filter(([k]) => k !== 'task').map(([, v]) => `
           <span class="legend__item">
             <span class="legend__swatch cal-event cal-event--${v.cls}" style="padding:0"></span>
             ${esc(v.ar)}
@@ -220,6 +236,7 @@ export async function render(container, ctx) {
         id: `task:${task.id}`,
         sourceId: task.id,
         kind: 'task',
+        work: typeOf(task),
         type: isOverdue(task) ? 'deadline' : 'task',
         title: task.title,
         at: toDate(task.dueAt),
@@ -276,7 +293,7 @@ export async function render(container, ctx) {
     const strip = $('#cal-strip');
 
     if (view === 'month') {
-      $('#cal-title').textContent = `${AR_MONTHS[cursor.getMonth()]} ${cursor.getFullYear()}`;
+      $('#cal-title').textContent = monthTitle(cursor.getFullYear(), cursor.getMonth());
       strip.innerHTML = '';
       renderMonth(host, cursor, items);
     } else if (view === 'week') {
@@ -290,7 +307,7 @@ export async function render(container, ctx) {
       renderStrip(strip, addDays(cursor, -3), 7);
       renderDay(host, cursor, items);
     } else {
-      $('#cal-title').textContent = `${AR_MONTHS[cursor.getMonth()]} ${cursor.getFullYear()}`;
+      $('#cal-title').textContent = monthTitle(cursor.getFullYear(), cursor.getMonth());
       strip.innerHTML = '';
       renderAgenda(host, cursor, items);
     }
@@ -351,14 +368,19 @@ export async function render(container, ctx) {
                  data-date="${key}">
               <span class="cal-cell__num num">${cell.day}</span>
               ${dayEvents.map((e) => eventChip(e)).join('')}
-              ${extra > 0 ? `<span class="fs-2xs text-muted">+${extra} أخرى</span>` : ''}
+              ${extra > 0 ? `<button type="button" class="cal-more" data-more="${key}">+${extra} أخرى</button>` : ''}
             </div>`;
         }).join('')}
       </div>`;
 
     enableDrop(host, items);
-    bindView(on(host, 'dblclick', '.cal-cell',
-      (e, cell) => openEventModal({ date: new Date(cell.dataset.date) })));
+    bindView(on(host, 'dblclick', '.cal-cell', (e, cell) => {
+      if (e.target.closest('[data-more]')) return;
+      openEventModal({ date: new Date(cell.dataset.date) });
+    }));
+    bindView(on(host, 'click', '[data-more]', (e, btn) => {
+      openDayList(btn.dataset.more, byDay[btn.dataset.more] || []);
+    }));
   }
 
   function renderWeek(host, start, items) {
@@ -401,8 +423,8 @@ export async function render(container, ctx) {
         </div>
         ${dayEvents.length ? dayEvents.map((e) => `
           <div class="list-row" data-event="${attr(e.id)}">
-            <span class="stat__icon" style="width:38px;height:38px">
-              <i data-lucide="${attr(EVENT_TYPES[e.type]?.icon || 'calendar')}"></i></span>
+            <span class="stat__icon${e.work ? ' is-work' : ''}" style="width:38px;height:38px"${toneOf(e)}>
+              <i data-lucide="${attr(iconOf(e))}"></i></span>
             <div class="list-row__body">
               <div class="list-row__title">${esc(e.title)}</div>
               <div class="list-row__sub">${esc(e.meta || EVENT_TYPES[e.type]?.ar || '')}</div>
@@ -432,8 +454,8 @@ export async function render(container, ctx) {
         </div>
         ${group.map((e) => `
           <div class="list-row" data-event="${attr(e.id)}">
-            <span class="stat__icon" style="width:34px;height:34px">
-              <i data-lucide="${attr(EVENT_TYPES[e.type]?.icon || 'calendar')}"></i></span>
+            <span class="stat__icon${e.work ? ' is-work' : ''}" style="width:34px;height:34px"${toneOf(e)}>
+              <i data-lucide="${attr(iconOf(e))}"></i></span>
             <div class="list-row__body">
               <div class="list-row__title truncate">${esc(e.title)}</div>
               <div class="list-row__sub">${esc(e.meta || '')}</div>
@@ -457,9 +479,45 @@ export async function render(container, ctx) {
   }
 
   function eventChip(e) {
-    const cls = EVENT_TYPES[e.type]?.cls || 'meeting';
-    return `<div class="cal-event cal-event--${cls}" data-event="${attr(e.id)}"
+    const cls = e.work ? 'work' : (EVENT_TYPES[e.type]?.cls || 'meeting');
+    const late = e.kind === 'task' && e.type === 'deadline' ? ' is-late' : '';
+    return `<div class="cal-event cal-event--${cls}${late}" data-event="${attr(e.id)}"${toneOf(e)}
       draggable="${canReschedule(e)}" title="${attr(e.title)}">${esc(e.title)}</div>`;
+  }
+
+  /** Every item on one day, for a day the month cell cannot show in full. */
+  function openDayList(key, dayItems) {
+    const date = new Date(`${key}T12:00:00`);
+    const list = [...dayItems].sort((a, b) => a.at - b.at);
+    openModal({
+      title: `${AR_DAYS[weekdayIndex(date)]} ${formatDate(date)}`,
+      subtitle: `${list.length} عنصر`,
+      size: 'sm',
+      bodyHTML: `
+        <div class="day-list">
+          ${list.map((e) => `
+            <button type="button" class="day-list__item" data-day-item="${attr(e.id)}"${toneOf(e)}>
+              <i data-lucide="${attr(iconOf(e))}" class="day-list__icon"></i>
+              <span class="day-list__body">
+                <span class="day-list__title">${esc(e.title)}</span>
+                <span class="day-list__sub">${esc([
+                  e.work ? e.work.ar : (EVENT_TYPES[e.type]?.ar || ''),
+                  e.kind === 'task' ? '' : formatTime(e.at),
+                  e.meta
+                ].filter(Boolean).join(' · '))}</span>
+              </span>
+            </button>`).join('')}
+        </div>`,
+      footerHTML: '<button class="btn btn--ghost" data-modal-close>إغلاق</button>',
+      onMount: (api) => {
+        refreshIcons(api.root);
+        api.root.querySelectorAll('[data-day-item]').forEach((node) => node.addEventListener('click', () => {
+          const item = list.find((i) => i.id === node.dataset.dayItem);
+          api.close();
+          if (item) openEventDetail(item, people);
+        }));
+      }
+    });
   }
 
   function bindEventClicks(host, items) {
