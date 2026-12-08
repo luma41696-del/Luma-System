@@ -35,7 +35,7 @@
   padding: 0;
   background: #FFFFFF;
   color: var(--doc-ink);
-  font-family: "Tajawal", Arial, sans-serif;
+  font-family: "Cairo", Arial, sans-serif;
   font-size: 13px;
   line-height: 1.8;
   direction: rtl;
@@ -214,7 +214,7 @@
   border-radius: 50%;
   background: var(--doc-accent);
 }
-/* html2canvas sets the Arabic glyphs about 5px lower in their line than the
+/* html2canvas sets Cairo's glyphs about 5px lower in their line than the
    browser does, so in the PDF the same dot sits level with the tops of the
    letters. Lowered there only; print keeps the browser's own layout. */
 .pdf-stage .doc-list li::before { top: calc(0.8em + 5px); }

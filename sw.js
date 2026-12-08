@@ -16,8 +16,8 @@ const SHELL = [
   '/index.html',
   '/manifest.webmanifest',
   '/assets/pwa/icon-192.png',
-  '/assets/fonts/Tajawal-Regular.ttf',
-  '/assets/fonts/Tajawal-Bold.ttf'
+  '/assets/fonts/Cairo-Regular.ttf',
+  '/assets/fonts/Cairo-Bold.ttf'
 ];
 
 self.addEventListener('install', (event) => {
