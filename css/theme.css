@@ -177,12 +177,11 @@
   color: var(--text-primary);
   background: var(--bg-elevated);
 }
-/* The place you are in on the rail: white and lifted, with its icon in ink. */
+/* The place you are in on the rail: the accent circle, with its icon in white. */
 [data-theme] .app-shell.is-collapsed .nav-item.is-active {
-  background: var(--bg-elevated);
-  border-color: var(--border-strong);
-  color: var(--text-primary);
-  box-shadow: 0 6px 16px -8px rgba(20, 20, 20, 0.35);
+  background: var(--lime);
+  border-color: transparent;
+  color: var(--lime-ink);
 }
 [data-theme] .app-shell.is-collapsed .nav-item::after {
   background: var(--ink);
@@ -236,10 +235,9 @@
     border: 1px solid var(--border);
   }
   [data-theme] .app-shell:not(.is-drawer-open) .nav-item.is-active {
-    background: var(--bg-elevated);
-    border-color: var(--border-strong);
-    color: var(--text-primary);
-    box-shadow: 0 6px 16px -8px rgba(20, 20, 20, 0.35);
+    background: var(--lime);
+    border-color: transparent;
+    color: var(--lime-ink);
   }
   [data-theme] .app-shell:not(.is-drawer-open) .sidebar__profile { display: none; }
 }
