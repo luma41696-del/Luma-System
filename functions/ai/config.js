@@ -159,10 +159,9 @@ async function getAISettings(uid = null) {
 /**
  * Refuse early, and name the variable an operator actually has to set.
  *
- * "المساعد الذكي غير مُفعّل" on its own sent people hunting through the wrong
- * dashboard once more than one provider existed — with Gemini selected, the
- * missing key is GEMINI_API_KEY, and saying OPENAI_API_KEY is worse than
- * saying nothing.
+ * "المساعد الذكي غير مُفعّل" on its own sends people hunting through the wrong
+ * dashboard, so the message names the provider and the exact variable it is
+ * missing.
  *
  * @throws {HttpsError} failed-precondition when no usable provider has a key
  */

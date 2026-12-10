@@ -2,22 +2,18 @@
  * AIService — the seam between the finance assistant and whichever model
  * provider is configured.
  *
- * Nothing above this file knows about OpenAI: adding a Gemini provider later
+ * Nothing above this file knows about OpenAI: adding another provider later
  * means implementing the same `answer()` contract and registering it here, not
  * touching the accounting code.
  */
 
 const { OpenAIProvider } = require('./provider/openai');
-const { AnthropicProvider } = require('./provider/anthropic');
-const { GeminiProvider } = require('./provider/gemini');
 const { nowContext } = require('./context');
 const { getAISettings } = require('./config');
 const { CATALOG, isProviderConfigured } = require('./catalog');
 
 const PROVIDERS = {
-  openai: (config) => new OpenAIProvider(config),
-  anthropic: (config) => new AnthropicProvider(config),
-  gemini: (config) => new GeminiProvider(config)
+  openai: (config) => new OpenAIProvider(config)
 };
 
 /**

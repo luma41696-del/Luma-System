@@ -43,7 +43,7 @@
 |---|---|---|
 | `FIREBASE_SERVICE_ACCOUNT` | ✅ | ملف حساب الخدمة كاملاً (JSON أو base64) |
 | `VAULT_ENCRYPTION_KEY` | ✅ | **نفس القيمة بالضبط**، وإلا تتعذّر قراءة خزنة العملاء |
-| `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `GEMINI_API_KEY` | حسب المزوّد | المساعد الذكي |
+| `OPENAI_API_KEY` | اختياري | المساعد الذكي (ChatGPT) |
 | `LUMA_APPCHECK_SITE_KEY` | اختياري | App Check |
 | `LUMA_FCM_VAPID_KEY` | اختياري | إشعارات المتصفح |
 | `WHATSAPP_VERIFY_TOKEN` / `WHATSAPP_APP_SECRET` | اختياري | ربط واتساب |

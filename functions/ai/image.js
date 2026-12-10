@@ -1,16 +1,15 @@
 /**
  * Image generation — a picture from a description.
  *
- * Two providers can draw and one cannot: Claude has no image model, so the
- * caller is told that plainly instead of being handed a failure from an
- * endpoint that was never going to work.
+ * Only ChatGPT draws. Conversation providers without an image model are told
+ * that plainly by the caller instead of being handed a failure from an endpoint
+ * that was never going to work.
  *
- * Which one draws is decided by the clock, not by who the person chats with.
- * The platform kills this handler at 26 seconds and not every image model
- * finishes in that time, so the fastest configured drawer goes first and the
- * answer reports which one produced the picture.
+ * The platform kills this handler at 26 seconds and an image model can run past
+ * that, so the request is bounded by TIMEOUT_MS and the answer reports which
+ * provider produced the picture.
  *
- * The result is written to Storage and returned as a URL. Both providers hand
+ * The result is written to Storage and returned as a URL. The provider hands
  * back base64, and a data URI that size cannot be put in a Firestore document,
  * pasted into a task, or opened in a new tab — so it becomes a real file the
  * rest of the system can treat like any other upload.
@@ -36,17 +35,6 @@ const opts = { region: REGION, cors: true, secrets: AI_SECRETS };
  * instead of the platform's opaque one.
  */
 const TIMEOUT_MS = Number(process.env.AI_IMAGE_TIMEOUT_MS) || 25_000;
-
-/**
- * Who draws, fastest first.
- *
- * This is not a quality ranking — it is a deadline. OpenAI's image model
- * routinely takes longer than the budget this call is given, so asking it first
- * means the request is killed before any picture exists. Gemini's flash image
- * model finishes inside the window, so it leads. Which one actually drew is
- * reported back, and AI_IMAGE_PROVIDER pins a specific one.
- */
-const BY_SPEED = ['gemini', 'openai'];
 
 /**
  * gpt-image-1 spends most of its time on fidelity. Inside a ~25s budget a
@@ -114,40 +102,6 @@ async function drawWithOpenAI({ apiKey, model, prompt, size }) {
   }
 }
 
-async function drawWithGemini({ apiKey, model, prompt }) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-  try {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'x-goog-api-key': apiKey, 'content-type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        // Gemini's image models must be told to return an image; left to
-        // itself the model will happily reply with a description instead.
-        generationConfig: { responseModalities: ['IMAGE', 'TEXT'] }
-      }),
-      signal: controller.signal
-    });
-    if (!response.ok) throw await failure(response, 'Gemini', /AIza[A-Za-z0-9_-]+/g, 'AIza***');
-
-    const json = await response.json();
-    const parts = json.candidates?.[0]?.content?.parts || [];
-    const image = parts.find((p) => p.inlineData?.data);
-    if (!image) {
-      const blocked = json.promptFeedback?.blockReason;
-      throw new Error(blocked ? `Gemini refused the prompt (${blocked}).` : 'Gemini returned no image.');
-    }
-    return {
-      base64: image.inlineData.data,
-      contentType: image.inlineData.mimeType || 'image/png'
-    };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 /** Shared error shaping — status preserved, key redacted, reason extracted. */
 async function failure(response, vendor, keyPattern, mask) {
   const detail = (await response.text().catch(() => '')).replace(keyPattern, mask);
@@ -160,7 +114,7 @@ async function failure(response, vendor, keyPattern, mask) {
   return err;
 }
 
-const DRIVERS = { openai: drawWithOpenAI, gemini: drawWithGemini };
+const DRIVERS = { openai: drawWithOpenAI };
 
 /* -------------------------------------------------------------- callable */
 
@@ -188,12 +142,11 @@ exports.generateImage = onCall(opts, async (request) => {
   const mine = await getAISettings(caller.uid);
   const saved = canGenerateImages(mine.imageProvider) ? mine.imageProvider : null;
   const forced = process.env.AI_IMAGE_PROVIDER;
-  // Falls back by deadline only when nobody has expressed a choice — a saved
-  // setting counts as one, so BY_SPEED is the last word, not the first.
+  // A saved setting counts as a choice, so the first configured drawer is only
+  // the last resort.
   const provider = requested
     || saved
     || (forced && canGenerateImages(forced) ? forced : null)
-    || BY_SPEED.find(canGenerateImages)
     || PROVIDER_IDS.find(canGenerateImages);
 
   if (!provider) {

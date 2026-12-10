@@ -262,7 +262,7 @@ export async function render(container, ctx) {
         // not a missing capability, and asserting the wrong one is worse than
         // asserting none.
         content: result.usedFallback
-          ? `رُسمت بواسطة ${result.provider === 'gemini' ? 'Gemini' : 'ChatGPT'}.`
+          ? 'رُسمت بواسطة ChatGPT.'
           : ''
       });
     } catch (err) {

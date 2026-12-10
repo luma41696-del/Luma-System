@@ -759,8 +759,8 @@ async function aiTab(host) {
 
   const { providers, current, company, canManage } = config;
   const ready = providers.filter((p) => p.configured);
-  // Drawing is a different capability from conversing — Claude has no image
-  // model, so this list is not the same as `ready`.
+  // Drawing is a different capability from conversing — a provider can answer
+  // without having an image model, so this list is not the same as `ready`.
   const drawers = providers.filter((p) => p.images);
   let myDrawer = current.imageProvider || '';
   let myImageModel = current.imageModel || '';

@@ -7,7 +7,7 @@
  *
  * API keys are NOT here and never reach Firestore or the browser. A key is an
  * environment variable on the server; this file only records which variable to
- * look in, so the settings screen can say "Gemini has no key yet" instead of
+ * look in, so the settings screen can say "ChatGPT has no key yet" instead of
  * letting someone pick a provider that will fail on the next question.
  */
 
@@ -30,39 +30,6 @@ const CATALOG = {
       { id: 'gpt-4o-mini', label: 'GPT-4o mini — سريع واقتصادي' },
       { id: 'gpt-4o', label: 'GPT-4o — أقوى' }
     ]
-  },
-
-  anthropic: {
-    label: 'Claude',
-    vendor: 'Anthropic',
-    envKey: 'ANTHROPIC_API_KEY',
-    envModel: 'ANTHROPIC_MODEL',
-    defaultModel: 'claude-opus-5',
-    models: [
-      { id: 'claude-opus-5', label: 'Claude Opus 5 — الأقوى' },
-      { id: 'claude-sonnet-5', label: 'Claude Sonnet 5 — متوازن' },
-      { id: 'claude-haiku-4-5', label: 'Claude Haiku 4.5 — الأسرع والأرخص' }
-    ]
-  },
-
-  gemini: {
-    label: 'Gemini',
-    vendor: 'Google',
-    envKey: 'GEMINI_API_KEY',
-    envModel: 'GEMINI_MODEL',
-    defaultModel: 'gemini-2.5-flash',
-    imageModel: process.env.GEMINI_IMAGE_MODEL || 'gemini-2.5-flash-image',
-    // Only models served by :generateContent belong here. Imagen answers on
-    // :predict with a different body, so listing one would offer a choice
-    // this driver cannot actually make.
-    imageModels: [
-      { id: 'gemini-2.5-flash-image', label: 'Gemini 2.5 Flash Image — سريع' }
-    ],
-    models: [
-      { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash — سريع واقتصادي' },
-      { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro — أقوى' },
-      { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash' }
-    ]
   }
 };
 
@@ -80,9 +47,9 @@ const isKnownProvider = (id) => Object.prototype.hasOwnProperty.call(CATALOG, id
 /**
  * Can this provider draw?
  *
- * Claude does not generate images, and pretending otherwise would surface a
- * button that always fails. The picker asks this rather than assuming every
- * configured provider can do everything.
+ * A provider with no image model cannot draw, and pretending otherwise would
+ * surface a button that always fails. The picker asks this rather than assuming
+ * every configured provider can do everything.
  */
 const canGenerateImages = (id) => !!CATALOG[id]?.imageModel && isProviderConfigured(id);
 const imageModelOf = (id) => CATALOG[id]?.imageModel || null;
