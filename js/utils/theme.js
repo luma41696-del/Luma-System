@@ -68,6 +68,7 @@ export function setTheme(next) {
   const commit = () => {
     document.documentElement.dataset.theme = next;
     try { localStorage.setItem('luma.theme', next); } catch { /* private browsing */ }
+    syncThemeColor();
     window.dispatchEvent(new CustomEvent('luma:theme', { detail: next }));
   };
 
@@ -83,6 +84,16 @@ export function setTheme(next) {
   root.classList.add('theme-swapping');
   commit();
   setTimeout(() => root.classList.remove('theme-swapping'), 340);
+}
+
+/**
+ * On a phone the browser paints its own bar above the page; give it the
+ * page's colour so the app reads as running to the top edge in every theme.
+ */
+export function syncThemeColor() {
+  const meta = document.querySelector('meta[name="theme-color"]');
+  const colour = getComputedStyle(document.documentElement).getPropertyValue('--bg-app').trim();
+  if (meta && colour) meta.setAttribute('content', colour);
 }
 
 /** Step through THEMES in order and wrap, for the single sidebar toggle button. */

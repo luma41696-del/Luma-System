@@ -22,7 +22,6 @@
   border-inline-end: 1px solid var(--border);
   z-index: var(--z-sidebar);
 }
-[data-theme="light"] .sidebar { background: var(--bg-surface); }
 
 /* A faint star dusting keeps the nav readable while still feeling part of
    the cosmic canvas — the full nebula glow is reserved for the content side. */
@@ -76,7 +75,6 @@
   border: 1px solid var(--border-soft);
   border-radius: var(--radius-md);
 }
-[data-theme="light"] .sidebar__profile { background: var(--bg-surface-2); }
 .sidebar__profile-info { min-width: 0; flex: 1; }
 .sidebar__profile-name {
   font-size: var(--fs-md);

@@ -171,30 +171,38 @@
   --border-soft: rgba(216, 222, 232, 0.10);
   --border-strong: #34506e;
 
-  /* The pressable surface: the brand in the dark themes, near-black in the
-     light one (see [data-theme="light"]). */
-  --ink: var(--brand);
-  --ink-hover: var(--brand-hover);
-  --text-on-ink: var(--text-on-brand);
+  /* The "لوما" look keeps two colours apart (see theme.css): one for what you
+     press and one for what is selected. Every theme gets both from its own
+     palette, so none of them has to restate them.
 
-  /* The accent fill and the page around the app frame. The dark themes take
-     their own brand colour for the first and their app colour for the second;
-     the light theme sets both. */
+     Ink — the pressable surface — is the strongest neutral the theme has: its
+     own text colour, so near-white on a dark theme and near-black on a light
+     one, with the page colour written on it. */
+  --ink: var(--text-primary);
+  --ink-hover: color-mix(in srgb, var(--text-primary) 84%, var(--bg-app));
+  --text-on-ink: var(--bg-app);
+
+  /* The accent fill: the theme's brand colour, with whatever already reads
+     on it. "لوما" sets lime instead. `--frame` is the page around the login
+     cards. */
   --lime: var(--brand);
-  --lime-strong: var(--brand-hover);
+  --lime-strong: var(--brand);
   --lime-soft: var(--brand-soft);
   --lime-ink: var(--text-on-brand);
   --frame: var(--bg-app);
-  /* The two series of a paired bar chart: what got done, and what came in. */
-  --chart-done: var(--brand);
-  --chart-new: var(--text-muted);
+  /* The two series of a paired bar chart: what got done, and what came in.
+     Read by the chart code, so they must come out as plain colours — no
+     color-mix() here. */
+  --chart-done: var(--ink);
+  --chart-new: var(--lime);
 
   /* ------------------------------------------------------------ shape */
-  --radius-xs: 8px;
-  --radius-sm: 10px;
-  --radius-md: 14px;
-  --radius-lg: 18px;
-  --radius-xl: 20px;
+  /* Generous, for every theme: big soft corners are half of the look. */
+  --radius-xs: 10px;
+  --radius-sm: 12px;
+  --radius-md: 16px;
+  --radius-lg: 22px;
+  --radius-xl: 28px;
   --radius-pill: 999px;
 
   --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.22);
@@ -276,31 +284,32 @@
 }
 
 /* ------------------------------------------------------------ light theme */
-/* The default look ("لوما"). The app sits in one white frame on a pale grey
-   page; inside it, cards are a whisper of grey with generous corners. Near-
-   black is for anything you press and for text links; lime is the one accent
-   — the active place, the headline number, the bar that matters. No borders
-   or shadows to speak of: the frame and the grey do the separating.
+/* The default look ("لوما"). The app is white edge to edge; on it, cards are
+   a whisper of grey with generous corners. Near-black is for anything you
+   press; the brand blue is the one accent — the active place, the headline
+   number, the bar that matters. No borders or shadows to speak of: the grey
+   does the separating.
 
-   `--brand` is near-black here, not lime: it is used for text and icons all
-   over the app, and lime text on white cannot be read. Lime is its own token
-   (`--lime`) and is only ever a fill under dark text. */
+   `--brand` is near-black here, not blue: it is used for text and icons all
+   over the app, and the look wants them dark. The accent is its own token
+   (`--lime`, a name kept from the earlier green) and is only ever a fill with
+   white text on it. */
 [data-theme="light"] {
-  --lime: #CDF060;
-  --lime-strong: #B7DF3B;
-  --lime-soft: rgba(205, 240, 96, 0.40);
-  --lime-ink: #1C1C1C;
+  --lime: #4070C8;
+  --lime-strong: #355DAB;
+  --lime-soft: rgba(64, 112, 200, 0.16);
+  --lime-ink: #FFFFFF;
   --chart-done: #1C1C1C;
-  --chart-new: #CDF060;
+  --chart-new: #4070C8;
 
   --brand: #1C1C1C;
   --brand-hover: #000000;
   --brand-light: #3A3A3A;
-  --brand-soft: rgba(205, 240, 96, 0.42);
-  --brand-glow: rgba(183, 223, 59, 0.40);
+  --brand-soft: rgba(64, 112, 200, 0.14);
+  --brand-glow: rgba(64, 112, 200, 0.32);
   --brand-gradient: linear-gradient(160deg, #2C2C2C 0%, #1C1C1C 60%, #111111 100%);
   --brand-gradient-hover: linear-gradient(160deg, #222 0%, #111 60%, #000 100%);
-  --brand-gradient-x: linear-gradient(to right, #DDF68A, #CDF060 60%, #B7DF3B);
+  --brand-gradient-x: linear-gradient(to right, #7FA3E0, #4070C8 60%, #355DAB);
   --text-on-brand: #FFFFFF;
 
   --ink: #1C1C1C;
@@ -328,17 +337,11 @@
   --border-soft: rgba(20, 20, 20, 0.07);
   --border-strong: #D2D2CE;
 
-  --radius-xs: 10px;
-  --radius-sm: 12px;
-  --radius-md: 16px;
-  --radius-lg: 22px;
-  --radius-xl: 28px;
-
   --shadow-xs: none;
   --shadow-sm: 0 2px 8px rgba(20, 20, 20, 0.05);
   --shadow-md: 0 12px 30px rgba(20, 20, 20, 0.08);
   --shadow-lg: 0 24px 54px rgba(20, 20, 20, 0.12);
-  --shadow-focus: 0 0 0 3px rgba(183, 223, 59, 0.55);
+  --shadow-focus: 0 0 0 3px rgba(64, 112, 200, 0.45);
 
   --info: #3B82F6;
   --purple: #8B5CF6;
@@ -914,6 +917,10 @@ html.theme-swapping * {
   --text-inverse: #FFFFFF;
   --text-on-brand: #FFFFFF;
 
+  /* Accent and ink are the same black here, so the chart's second series
+     needs a grey of its own to be told apart. */
+  --chart-new: #BDBDBD;
+
   --border: #E3E3E3;
   --border-soft: rgba(17, 17, 17, 0.08);
   --border-strong: #C9C9C9;
@@ -981,6 +988,8 @@ html.theme-swapping * {
   --text-inverse: #000000;
   /* Black on the white accent — white on white would vanish. */
   --text-on-brand: #000000;
+  /* As in the light twin: accent and ink are both white. */
+  --chart-new: #5C5C5C;
 
   --border: #2A2A2A;
   --border-soft: rgba(255, 255, 255, 0.10);

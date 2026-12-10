@@ -27,7 +27,7 @@ import {
 import { t, applyStaticI18n } from './utils/i18n.js';
 import { showBrowserNotification } from './utils/browser-notify.js';
 import { kindOf } from './utils/notification-kinds.js';
-import { THEME_META, getTheme, cycleTheme } from './utils/theme.js';
+import { THEME_META, getTheme, cycleTheme, syncThemeColor } from './utils/theme.js';
 import { initPwa, canOfferInstall, promptInstall } from './pwa.js';
 
 /* -------------------------------------------------------------- elements */
@@ -340,6 +340,7 @@ function wireChrome() {
     refreshIcons(themeButton);
   };
   syncThemeIcon();
+  syncThemeColor();
   themeButton.addEventListener('click', () => {
     cycleTheme();
     syncThemeIcon();

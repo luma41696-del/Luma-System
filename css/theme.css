@@ -3,21 +3,24 @@
    -----------------------------------------------------------------------------
    Loaded last, so it can restyle what the earlier sheets lay down.
 
-   The light theme ("لوما", the default) is drawn as one white frame floating
-   on a pale grey page. Down one side runs a rail of round buttons; along the
-   top, the everyday places as one pill group, then the date, the bell and the
-   profile. Inside the frame, cards are a whisper of grey with big corners, and
-   there are almost no borders or shadows — the grey does the separating.
+   One look, worn by every theme. The app fills the window edge to edge. Down
+   one side runs a rail of round buttons; along the top, the everyday places as
+   one pill group, then the date, the bell and the profile. Cards have big
+   corners and almost no borders or shadows — the change of surface does the
+   separating.
 
-   Two rules carry the whole palette:
-     • lime marks what is selected or what matters most (the active place,
-       the headline number, the bar to look at) — always with dark text on it;
-     • near-black is for what you press (the main button, the count badge).
+   Two rules carry the whole palette, and each theme only says what its two
+   colours are (see variables.css):
+     • the accent (`--lime`) marks what is selected or what matters most — the
+       active place, the headline number, the bar to look at. Lime in "لوما",
+       the theme's own brand colour everywhere else;
+     • the ink (`--ink`) is for what you press — the main button, the count
+       badge. Near-black on a light theme, near-white on a dark one.
 
-   Rules scoped to [data-theme="light"] are that look only. Everything else in
-   here — the top pills, the home widgets, the record table — reads its colours
-   from tokens, so it sits correctly in the dark themes too, where "lime" falls
-   back to the theme's own brand colour.
+   Rules here are scoped to [data-theme] rather than written bare so they keep
+   the weight the earlier sheets' theme rules have. Backgrounds the glass
+   setting or a theme's own texture paints (cards, the top bar, the rail) are
+   left to those rules.
    ============================================================================= */
 
 
@@ -134,52 +137,32 @@
 }
 
 
-/* ============================================================= LIGHT FRAME */
+/* =================================================================== SHELL */
 
-/* The bar floats over the page, which reserves its height from this token. */
-[data-theme="light"] { --sidebar-w-collapsed: 88px; --topbar-h: 80px; }
+/* The bar floats over the page, which reserves its height from this token.
+   The app itself runs to the edges of the window: no margin, no frame. */
+[data-theme] { --sidebar-w-collapsed: 88px; --topbar-h: 80px; }
 @media (max-width: 640px) {
-  [data-theme="light"] { --topbar-h: 60px; }
-}
-
-[data-theme="light"] body {
-  background:
-    radial-gradient(1200px 600px at 85% -10%, rgba(255, 255, 255, 0.9), transparent 60%),
-    var(--frame);
-}
-
-/* The app as one white sheet on the grey page — from tablet up. On a phone
-   the screen is the frame. */
-@media (min-width: 901px) {
-  [data-theme="light"] .app-shell {
-    height: calc(100vh - 28px);
-    grid-template-rows: calc(100vh - 28px);
-    margin: 14px;
-    border-radius: 30px;
-    overflow: hidden;
-    background: var(--bg-app);
-    box-shadow:
-      0 0 0 1px rgba(20, 20, 20, 0.04),
-      0 30px 70px -42px rgba(20, 20, 20, 0.35);
-  }
+  [data-theme] { --topbar-h: 60px; }
 }
 
 /* ------------------------------------------------------------------ rail */
-[data-theme="light"] .sidebar {
-  background: var(--bg-canvas);
+/* The colour only: Space and Ship lay a texture over their rail. */
+[data-theme] .sidebar {
+  background-color: var(--bg-canvas);
   border-inline-end: 1px solid var(--border-soft);
 }
-[data-theme="light"] .sidebar__brand { color: var(--text-primary); }
-[data-theme="light"] .sidebar__brand .logo-mark { filter: none; }
+[data-theme] .sidebar__brand { color: var(--text-primary); }
+[data-theme] .sidebar__brand .logo-mark { filter: none; }
 
-[data-theme="light"] .app-shell.is-collapsed .sidebar { padding: 20px 0 16px; }
+[data-theme] .app-shell.is-collapsed .sidebar { padding: 20px 0 16px; }
 /* The mark alone at the top of the rail, no wordmark under it. */
-[data-theme="light"] .app-shell.is-collapsed .sidebar__brand { margin-bottom: 22px; }
-[data-theme="light"] .app-shell.is-collapsed .sidebar__brand .logo-mark { width: 26px; height: 73px; }
+[data-theme] .app-shell.is-collapsed .sidebar__brand { margin-bottom: 22px; }
+[data-theme] .app-shell.is-collapsed .sidebar__brand .logo-mark { width: 26px; height: 73px; }
 /* The profile lives in the top bar; the rail is only for going places. */
-[data-theme="light"] .app-shell.is-collapsed .sidebar__profile { display: none; }
+[data-theme] .app-shell.is-collapsed .sidebar__profile { display: none; }
 
-[data-theme="light"] .app-shell.is-collapsed .nav-item {
+[data-theme] .app-shell.is-collapsed .nav-item {
   width: 46px;
   height: 46px;
   margin-bottom: 9px;
@@ -188,14 +171,20 @@
   border: 1px solid var(--border);
   color: var(--text-secondary);
 }
-[data-theme="light"] .app-shell.is-collapsed .nav-item [data-lucide] { width: 19px; height: 19px; }
-[data-theme="light"] .app-shell.is-collapsed .nav-item:hover {
+[data-theme] .app-shell.is-collapsed .nav-item [data-lucide] { width: 19px; height: 19px; }
+[data-theme] .app-shell.is-collapsed .nav-item:hover {
   border-color: var(--border-strong);
   color: var(--text-primary);
-  background: #FFFFFF;
+  background: var(--bg-elevated);
 }
-[data-theme="light"] .app-shell.is-collapsed .nav-item.is-active { border-color: transparent; }
-[data-theme="light"] .app-shell.is-collapsed .nav-item::after {
+/* The place you are in on the rail: white and lifted, with its icon in ink. */
+[data-theme] .app-shell.is-collapsed .nav-item.is-active {
+  background: var(--bg-elevated);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+  box-shadow: 0 6px 16px -8px rgba(20, 20, 20, 0.35);
+}
+[data-theme] .app-shell.is-collapsed .nav-item::after {
   background: var(--ink);
   color: var(--text-on-ink);
   border-color: transparent;
@@ -204,41 +193,41 @@
 }
 
 /* The open side panel: rounded rows, lime for where you are. */
-[data-theme="light"] .nav-item {
+[data-theme] .nav-item {
   border-radius: var(--radius-pill);
   padding: 10px 14px;
   color: var(--text-secondary);
 }
-[data-theme="light"] .nav-item.is-active {
+[data-theme] .nav-item.is-active {
   background: var(--lime);
   color: var(--lime-ink);
   box-shadow: none;
 }
-[data-theme="light"] .nav-item.is-active .nav-item__badge { background: var(--ink); color: var(--text-on-ink); }
-[data-theme="light"] .nav-item__dot { background: var(--lime-strong); }
-[data-theme="light"] .sidebar__profile {
+[data-theme] .nav-item.is-active .nav-item__badge { background: var(--ink); color: var(--text-on-ink); }
+[data-theme] .nav-item__dot { background: var(--lime-strong); }
+[data-theme] .sidebar__profile {
   background: var(--bg-surface-2);
   border: 1px solid var(--border-soft);
   border-radius: var(--radius-pill);
 }
-[data-theme="light"] .sidebar__search input {
+[data-theme] .sidebar__search input {
   background: var(--bg-surface-2);
   border-radius: var(--radius-pill);
 }
 
-[data-theme="light"] .sidebar__footer { border-top: 0; padding-top: var(--sp-3); }
-[data-theme="light"] .icon-btn { border-radius: 50%; }
-[data-theme="light"] .app-shell.is-collapsed .icon-btn {
+[data-theme] .sidebar__footer { border-top: 0; padding-top: var(--sp-3); }
+[data-theme] .icon-btn { border-radius: 50%; }
+[data-theme] .app-shell.is-collapsed .icon-btn {
   width: 40px;
   height: 40px;
   background: var(--bg-surface-2);
   border-color: var(--border);
 }
-[data-theme="light"] .icon-btn.is-on { background: var(--lime); color: var(--lime-ink); border-color: transparent; }
+[data-theme] .icon-btn.is-on { background: var(--lime); color: var(--lime-ink); border-color: transparent; }
 
 /* Tablet: the sidebar is icon-only until opened, so draw it as the rail. */
 @media (min-width: 641px) and (max-width: 900px) {
-  [data-theme="light"] .app-shell:not(.is-drawer-open) .nav-item {
+  [data-theme] .app-shell:not(.is-drawer-open) .nav-item {
     width: 44px;
     height: 44px;
     margin-inline: auto;
@@ -246,42 +235,45 @@
     background: var(--bg-surface-2);
     border: 1px solid var(--border);
   }
-  [data-theme="light"] .app-shell:not(.is-drawer-open) .nav-item.is-active {
-    background: var(--lime);
-    border-color: transparent;
+  [data-theme] .app-shell:not(.is-drawer-open) .nav-item.is-active {
+    background: var(--bg-elevated);
+    border-color: var(--border-strong);
+    color: var(--text-primary);
+    box-shadow: 0 6px 16px -8px rgba(20, 20, 20, 0.35);
   }
-  [data-theme="light"] .app-shell:not(.is-drawer-open) .sidebar__profile { display: none; }
+  [data-theme] .app-shell:not(.is-drawer-open) .sidebar__profile { display: none; }
 }
 
 /* --------------------------------------------------------------- top bar */
-[data-theme="light"] .topbar {
+/* Its colour at rest comes from layout.css, which also gives the textured
+   themes the same backdrop as the page under it. */
+[data-theme] .topbar {
   padding-inline: 28px;
   gap: 14px;
-  background: var(--bg-app);
 }
-[data-theme="light"] .main.is-scrolled .topbar {
-  background: rgba(255, 255, 255, 0.88);
+[data-theme] .main.is-scrolled .topbar {
+  background: color-mix(in srgb, var(--bg-app) 88%, transparent);
   -webkit-backdrop-filter: blur(14px) saturate(1.3);
   backdrop-filter: blur(14px) saturate(1.3);
   border-bottom-color: var(--border-soft);
   box-shadow: none;
 }
-[data-theme="light"] .topbar__title { font-size: var(--fs-lg); font-weight: 600; }
+[data-theme] .topbar__title { font-size: var(--fs-lg); font-weight: 600; }
 /* The rail opens from its own button; the menu button is for the drawer. */
 @media (min-width: 901px) {
   .topbar__toggle { display: none; }
 }
-[data-theme="light"] .topbar__icon-btn {
+[data-theme] .topbar__icon-btn {
   width: 46px;
   height: 46px;
   border-radius: 50%;
   background: var(--bg-surface-2);
   border: 1px solid var(--border);
 }
-[data-theme="light"] .topbar__icon-btn:hover { border-color: var(--border-strong); background: var(--bg-surface); }
-[data-theme="light"] #quick-add { background: var(--ink); color: var(--text-on-ink); border-color: var(--ink); }
-[data-theme="light"] #quick-add:hover { background: var(--ink-hover); }
-[data-theme="light"] .profile-menu-btn {
+[data-theme] .topbar__icon-btn:hover { border-color: var(--border-strong); background: var(--bg-surface); }
+[data-theme] #quick-add { background: var(--ink); color: var(--text-on-ink); border-color: var(--ink); }
+[data-theme] #quick-add:hover { background: var(--ink-hover); }
+[data-theme] .profile-menu-btn {
   height: 46px;
   padding: 4px;
   padding-inline-end: 14px;
@@ -291,7 +283,7 @@
 
 /* The search field is a pill when there is room for it, a round button that
    opens it over the bar when there is not. */
-[data-theme="light"] .global-search input {
+[data-theme] .global-search input {
   height: 46px;
   border-radius: var(--radius-pill);
   background: var(--bg-surface);
@@ -315,44 +307,44 @@
   .global-search { max-width: 280px; flex: 0 1 280px; }
 }
 @media (max-width: 1499px) and (min-width: 641px) {
-  [data-theme="light"] .profile-menu-btn { padding-inline-end: 4px; }
+  [data-theme] .profile-menu-btn { padding-inline-end: 4px; }
   .profile-menu-btn__name,
   .profile-menu-btn [data-lucide="chevron-down"] { display: none; }
 }
 
 /* ------------------------------------------------------------------ page */
-[data-theme="light"] .page {
+[data-theme] .page {
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;
 }
 /* Initials before a person's own tint is painted on (and anywhere without). */
-[data-theme="light"] .avatar { background: var(--bg-inset); color: var(--text-primary); }
-[data-theme="light"] .main .page { padding: calc(var(--topbar-h) + 4px) 28px 40px; }
+[data-theme] .avatar { background: var(--bg-inset); color: var(--text-primary); }
+[data-theme] .main .page { padding: calc(var(--topbar-h) + 4px) 28px 40px; }
 @media (max-width: 640px) {
-  [data-theme="light"] .main .page {
+  [data-theme] .main .page {
     padding: calc(var(--topbar-h) + var(--sp-3)) var(--sp-4) calc(96px + env(safe-area-inset-bottom));
   }
-  [data-theme="light"] .topbar { padding-inline: var(--sp-4) var(--sp-3); }
-  [data-theme="light"] .topbar__icon-btn { width: 40px; height: 40px; }
-  [data-theme="light"] .profile-menu-btn { height: 40px; }
+  [data-theme] .topbar { padding-inline: var(--sp-4) var(--sp-3); }
+  [data-theme] .topbar__icon-btn { width: 40px; height: 40px; }
+  [data-theme] .profile-menu-btn { height: 40px; }
 }
-[data-theme="light"] .page-head__title { font-weight: 600; letter-spacing: -0.01em; }
+[data-theme] .page-head__title { font-weight: 600; letter-spacing: -0.01em; }
 
 
-/* ===================================================== LIGHT COMPONENTS */
+/* ============================================================ COMPONENTS */
 
-/* Cards: grey on white, big corners, nothing around them. */
-[data-theme="light"] .card {
-  background: var(--bg-surface);
+/* Cards: big corners, nothing around them. The surface colour is the base
+   one, so the glass setting can still frost it. */
+[data-theme] .card {
   border-color: transparent;
   box-shadow: none;
 }
-[data-theme="light"] .card .card {
+[data-theme] .card .card {
   background: var(--bg-surface-2);
 }
-[data-theme="light"] .card__title { font-weight: 600; }
+[data-theme] .card__title { font-weight: 600; }
 /* The small lime square before a card's name. */
-[data-theme="light"] .card__title::before {
+[data-theme] .card__title::before {
   content: "";
   width: 14px;
   height: 14px;
@@ -360,8 +352,8 @@
   background: var(--lime);
   flex: none;
 }
-[data-theme="light"] .card__title [data-lucide] { display: none; }
-[data-theme="light"] .card__link {
+[data-theme] .card__title [data-lucide] { display: none; }
+[data-theme] .card__link {
   color: var(--text-primary);
   font-weight: 600;
   text-decoration: underline;
@@ -371,84 +363,83 @@
 }
 
 /* Number cards. */
-[data-theme="light"] .stat {
-  background: var(--bg-surface);
+[data-theme] .stat {
   border-color: transparent;
   box-shadow: none;
 }
-[data-theme="light"] .stat__value { font-weight: 500; letter-spacing: -0.02em; }
-[data-theme="light"] .stat__icon,
-[data-theme="light"] .stat__icon--brand {
+[data-theme] .stat__value { font-weight: 500; letter-spacing: -0.02em; }
+[data-theme] .stat__icon,
+[data-theme] .stat__icon--brand {
   border-radius: 50%;
   background: var(--bg-surface-2);
   color: var(--text-primary);
 }
 
 /* Buttons: black pills to press, white pills beside them. */
-[data-theme="light"] .btn { border-radius: var(--radius-pill); }
-[data-theme="light"] .btn--primary {
+[data-theme] .btn { border-radius: var(--radius-pill); }
+[data-theme] .btn--primary {
   background: var(--ink);
   color: var(--text-on-ink);
   box-shadow: none;
 }
-[data-theme="light"] .btn--primary:hover:not(:disabled) { background: var(--ink-hover); }
-[data-theme="light"] .btn--secondary {
+[data-theme] .btn--primary:hover:not(:disabled) { background: var(--ink-hover); }
+[data-theme] .btn--secondary {
   background: var(--bg-surface-2);
   border-color: var(--border);
 }
-[data-theme="light"] .btn--secondary:hover:not(:disabled) { background: var(--bg-surface); }
-[data-theme="light"] .btn--sm { border-radius: var(--radius-pill); }
+[data-theme] .btn--secondary:hover:not(:disabled) { background: var(--bg-surface); }
+[data-theme] .btn--sm { border-radius: var(--radius-pill); }
 
 /* Fields. */
-[data-theme="light"] .input,
-[data-theme="light"] .select,
-[data-theme="light"] .textarea {
+[data-theme] .input,
+[data-theme] .select,
+[data-theme] .textarea {
   background: var(--bg-surface-2);
   border-color: var(--border);
   border-radius: var(--radius-sm);
 }
-[data-theme="light"] .input:focus,
-[data-theme="light"] .select:focus,
-[data-theme="light"] .textarea:focus { border-color: var(--text-primary); }
+[data-theme] .input:focus,
+[data-theme] .select:focus,
+[data-theme] .textarea:focus { border-color: var(--text-primary); }
 
 /* Choosing between options: lime for the one that is on. */
-[data-theme="light"] .btn-group {
+[data-theme] .btn-group {
   border-radius: var(--radius-pill);
   background: var(--bg-surface-2);
   border: 1px solid var(--border);
 }
-[data-theme="light"] .btn-group button { border-radius: var(--radius-pill); }
-[data-theme="light"] .btn-group button.is-active {
+[data-theme] .btn-group button { border-radius: var(--radius-pill); }
+[data-theme] .btn-group button.is-active {
   background: var(--lime);
   color: var(--lime-ink);
 }
-[data-theme="light"] .chip-toggle { background: var(--bg-surface-2); }
-[data-theme="light"] .chip-toggle.is-on {
+[data-theme] .chip-toggle { background: var(--bg-surface-2); }
+[data-theme] .chip-toggle.is-on {
   background: var(--lime);
   border-color: transparent;
   color: var(--lime-ink);
 }
-[data-theme="light"] .tab.is-active {
+[data-theme] .tab.is-active {
   color: var(--text-primary);
   border-bottom-color: var(--lime-strong);
   border-bottom-width: 3px;
 }
-[data-theme="light"] .badge--brand { background: var(--lime); color: var(--lime-ink); }
-[data-theme="light"] .progress { background: var(--bg-surface-2); }
-[data-theme="light"] .progress__bar { background: var(--lime-strong); }
+[data-theme] .badge--brand { background: var(--lime); color: var(--lime-ink); }
+[data-theme] .progress { background: var(--bg-surface-2); }
+[data-theme] .progress__bar { background: var(--lime-strong); }
 
 /* Tables: no header band, thin rules, the row lifts to white on hover. */
-[data-theme="light"] .table th {
+[data-theme] .table th {
   background: transparent;
   color: var(--text-muted);
   font-weight: 600;
 }
-[data-theme="light"] .table tbody tr:hover { background: var(--bg-surface-2); }
+[data-theme] .table tbody tr:hover { background: var(--bg-surface-2); }
 
 /* Dialogs, menus, the filter strip. */
-[data-theme="light"] .modal { border-color: transparent; border-radius: var(--radius-xl); }
-[data-theme="light"] .dropdown { border-radius: var(--radius-lg); }
-[data-theme="light"] .filter-bar {
+[data-theme] .modal { border-color: transparent; border-radius: var(--radius-xl); }
+[data-theme] .dropdown { border-radius: var(--radius-lg); }
+[data-theme] .filter-bar {
   background: var(--bg-surface);
   border-color: transparent;
   border-radius: var(--radius-lg);
@@ -456,10 +447,13 @@
 
 /* The phone's bottom bar. */
 @media (max-width: 640px) {
-  [data-theme="light"] .bottom-nav { background: rgba(255, 255, 255, 0.92); box-shadow: 0 -10px 30px -22px rgba(0, 0, 0, 0.35); }
-  [data-theme="light"] .bottom-nav__item.is-active { color: var(--text-primary); }
-  [data-theme="light"] .bottom-nav__item.is-active::after { background: var(--lime-strong); width: 18px; border-radius: 3px; }
-  [data-theme="light"] .bottom-nav__add {
+  [data-theme] .bottom-nav {
+    background: color-mix(in srgb, var(--bg-app) 92%, transparent);
+    box-shadow: 0 -10px 30px -22px rgba(0, 0, 0, 0.35);
+  }
+  [data-theme] .bottom-nav__item.is-active { color: var(--text-primary); }
+  [data-theme] .bottom-nav__item.is-active::after { background: var(--lime-strong); width: 18px; border-radius: 3px; }
+  [data-theme] .bottom-nav__add {
     background: var(--ink);
     box-shadow: 0 10px 24px rgba(20, 20, 20, 0.28);
   }
@@ -734,7 +728,7 @@
   background: var(--bg-surface);
   border: 1px solid var(--border-soft);
 }
-[data-theme="light"] .kpi { border-color: transparent; }
+[data-theme] .kpi { border-color: transparent; }
 .kpi__top { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-2); }
 .kpi__label { font-size: var(--fs-sm); font-weight: 600; color: var(--text-secondary); }
 .kpi__icon {
@@ -964,32 +958,32 @@
 
 /* ================================================================ LOGIN */
 
-[data-theme="light"] .auth-page { background: var(--frame); }
+[data-theme] .auth-page { background: var(--frame); }
 @media (min-width: 901px) {
-  [data-theme="light"] .auth-page { padding: 14px; gap: 14px; }
-  [data-theme="light"] .auth-hero {
+  [data-theme] .auth-page { padding: 14px; gap: 14px; }
+  [data-theme] .auth-hero {
     border-radius: 30px;
     background:
       radial-gradient(520px 360px at 20% 110%, var(--lime-soft), transparent 70%),
       var(--bg-surface);
     color: var(--text-primary);
   }
-  [data-theme="light"] .auth-hero::after { display: none; }
-  [data-theme="light"] .auth-panel {
+  [data-theme] .auth-hero::after { display: none; }
+  [data-theme] .auth-panel {
     border-radius: 30px;
     background: var(--bg-app);
     box-shadow: 0 30px 70px -42px rgba(20, 20, 20, 0.35);
   }
 }
-[data-theme="light"] .auth-hero__logo .logo-mark { background: var(--ink); filter: none; animation: none; }
-[data-theme="light"] .auth-hero__brand,
-[data-theme="light"] .auth-hero__body h2 { color: var(--text-primary); }
-[data-theme="light"] .auth-hero__body h2 { font-weight: 600; letter-spacing: -0.015em; }
-[data-theme="light"] .auth-hero__tag,
-[data-theme="light"] .auth-hero__body p,
-[data-theme="light"] .auth-hero__foot { color: var(--text-muted); }
-[data-theme="light"] .auth-hero__point { color: var(--text-secondary); }
-[data-theme="light"] .auth-hero__point [data-lucide] {
+[data-theme] .auth-hero__logo .logo-mark { background: var(--ink); filter: none; animation: none; }
+[data-theme] .auth-hero__brand,
+[data-theme] .auth-hero__body h2 { color: var(--text-primary); }
+[data-theme] .auth-hero__body h2 { font-weight: 600; letter-spacing: -0.015em; }
+[data-theme] .auth-hero__tag,
+[data-theme] .auth-hero__body p,
+[data-theme] .auth-hero__foot { color: var(--text-muted); }
+[data-theme] .auth-hero__point { color: var(--text-secondary); }
+[data-theme] .auth-hero__point [data-lucide] {
   width: 32px;
   height: 32px;
   padding: 7px;
@@ -997,4 +991,4 @@
   background: var(--lime);
   color: var(--lime-ink);
 }
-[data-theme="light"] .auth-card__title { font-weight: 600; }
+[data-theme] .auth-card__title { font-weight: 600; }

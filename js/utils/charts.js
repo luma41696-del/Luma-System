@@ -167,6 +167,17 @@ window.addEventListener('luma:theme', () => {
   });
 });
 
+/**
+ * A dataset colour that follows the theme. Given a token name (`colorVar`),
+ * the colour is read off the page each time the chart draws, so the re-theme
+ * above repaints it. A function rather than a value on purpose: Chart.js
+ * evaluates a function on every draw, so the colour follows the theme without
+ * the chart being rebuilt.
+ */
+function themed(token, fallback) {
+  return token ? () => cssVar(token, fallback) : fallback;
+}
+
 /* ---------------------------------------------------------- presets --- */
 
 export function lineChart(canvasId, labels, datasets) {
@@ -210,7 +221,7 @@ export function barChart(canvasId, labels, datasets, { horizontal = false, stack
     data: {
       labels,
       datasets: datasets.map((d, i) => ({
-        backgroundColor: d.color || series()[i],
+        backgroundColor: themed(d.colorVar, d.color || series()[i]),
         borderRadius: 6,
         borderSkipped: false,
         barPercentage: 0.66,

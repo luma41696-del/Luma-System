@@ -605,9 +605,9 @@ function paintDailyChart(scope, tasks) {
   scope.chart(barChart('chart-daily',
     daily.map((d) => `${d.date.getDate()}`),
     [
-      { label: 'مكتملة', data: daily.map((d) => d.completed), color: cssColor('var(--chart-done)'),
+      { label: 'مكتملة', data: daily.map((d) => d.completed), colorVar: '--chart-done',
         borderRadius: 999, barPercentage: 0.9, categoryPercentage: 0.78, maxBarThickness: 14 },
-      { label: 'جديدة', data: daily.map((d) => d.created), color: cssColor('var(--chart-new)'),
+      { label: 'جديدة', data: daily.map((d) => d.created), colorVar: '--chart-new',
         borderRadius: 999, barPercentage: 0.9, categoryPercentage: 0.78, maxBarThickness: 14 }
     ]));
 }
