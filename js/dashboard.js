@@ -117,7 +117,6 @@ function frameHTML({ title, sub, actions, team }) {
         <h1 class="hello__title">${title}</h1>
         <p class="hello__sub">${sub}</p>
       </div>
-      <span class="hello__mark" aria-hidden="true"><span class="logo-mark"></span></span>
       <div class="hello__actions">
         <span class="pill-chip"><i data-lucide="calendar"></i>
           ${esc(monthTitle(new Date().getFullYear(), new Date().getMonth()))}</span>
