@@ -385,6 +385,52 @@ export async function openNewTaskDialog(options = {}) {
 }
 
 /* ========================================================================== */
+/* One-line add                                                               */
+/* ========================================================================== */
+
+/**
+ * Add a task from a single line — the quick bar on the home page.
+ *
+ * The same rules as the dialog: a team task goes to the department its type
+ * belongs to (every member in `assignees`), a personal one to its author.
+ * Whatever the line does not say falls back to the dialog's defaults.
+ *
+ * @param {object} fields
+ * @param {string} fields.title
+ * @param {string} fields.type      WORK_TYPES key
+ * @param {string|null} fields.day  "YYYY-MM-DD", or null for no date
+ * @param {string} [fields.priority]
+ * @param {string} [fields.clientId]
+ * @param {string} [fields.clientName]
+ * @param {boolean} [fields.personal]
+ */
+export async function quickCreateTask({
+  title, type = 'design', day = dayKey(), priority = 'medium',
+  clientId = null, clientName = null, personal = false
+}) {
+  const t = WORK_TYPES[type] || WORK_TYPES.design;
+  const directory = personal ? [] : await getDirectory().catch(() => []);
+  const assignees = personal ? [session.uid] : membersOf(t.dept, directory).map((u) => u.id);
+
+  const created = await createTask({
+    title: sanitizeText(title, 200) || t.long,
+    workType: WORK_TYPES[type] ? type : 'design',
+    department: t.dept,
+    responsibleId: personal ? session.uid : null,
+    platforms: [],
+    clientId: clientId || null,
+    clientName: clientName ? sanitizeText(clientName, 140) : null,
+    status: personal ? 'new' : (assignees.length ? 'assigned' : 'new'),
+    priority,
+    assignees,
+    dueAt: endOfDayKey(day),
+    isPersonal: personal
+  });
+  memory.type = type;
+  return { id: created.id, department: t.dept, members: assignees.length };
+}
+
+/* ========================================================================== */
 /* Finishing a publish                                                        */
 /* ========================================================================== */
 

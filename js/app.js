@@ -232,6 +232,27 @@ function buildNav() {
 
   // The phone's bottom bar: the team's tasks for whoever runs them, else one's own.
   const teamTasks = can(session.claims, 'tasks.editAll') || can(session.claims, 'dashboard.viewCompany');
+
+  // The top pills: the places used every day. The rail still holds everything.
+  const topNav = $('#top-nav');
+  if (topNav) {
+    const visible = new Set(items.map((item) => item.id));
+    const pills = [
+      { id: 'home', route: '#/', label: t('nav.home'), icon: 'layout-dashboard' },
+      { id: 'tasks', route: teamTasks ? '#/tasks' : '#/my-tasks', label: teamTasks ? 'المهام' : t('nav.myTasks'), icon: 'check-square' },
+      { id: 'calendar', route: '#/calendar', label: t('nav.calendar'), icon: 'calendar-days' },
+      { id: 'publishing', route: '#/publishing', label: t('nav.publishing'), icon: 'calendar-range' },
+      { id: 'clients', route: '#/clients', label: t('nav.clients'), icon: 'briefcase' },
+      { id: 'reports', route: '#/reports', label: t('nav.reports'), icon: 'bar-chart-3' }
+    ].filter((pill) => pill.id === 'tasks' || visible.has(pill.id));
+    topNav.innerHTML = pills.map((pill) => `
+      <a class="top-nav__item" href="${attr(pill.route)}" data-top="${attr(pill.id)}"
+         title="${attr(pill.label)}" aria-label="${attr(pill.label)}">
+        <i data-lucide="${attr(pill.icon)}"></i><span>${esc(pill.label)}</span>
+      </a>`).join('');
+    refreshIcons(topNav);
+    markTopNav(location.hash.replace('#', '') || '/');
+  }
   $('#bnav-tasks')?.setAttribute('href', teamTasks ? '#/tasks' : '#/my-tasks');
   const tasksLabel = $('#bnav-tasks-label');
   if (tasksLabel) tasksLabel.textContent = teamTasks ? 'المهام' : 'مهامي';
@@ -264,6 +285,7 @@ function onRouteChanged({ route, path }) {
   $$('.nav-item').forEach((node) => {
     node.classList.toggle('is-active', !!item && node.dataset.nav === item.id);
   });
+  markTopNav(path);
 
   // Bottom bar: which of its four places this page belongs to, if any.
   const bnav = path === '/' ? 'home'
@@ -285,9 +307,27 @@ function onRouteChanged({ route, path }) {
   closeDrawer();
 }
 
+/** Light the top pill that the current page belongs to. */
+function markTopNav(path) {
+  const id = path === '/' ? 'home'
+    : (path.startsWith('/tasks') || path.startsWith('/my-tasks')) ? 'tasks'
+      : ['calendar', 'publishing', 'clients', 'reports'].find((key) => path.startsWith(`/${key}`)) || null;
+  $$('.top-nav__item').forEach((node) => node.classList.toggle('is-active', node.dataset.top === id));
+}
+
+/** Today, in the top bar's date pill. */
+function paintTopbarDate() {
+  const node = $('#topbar-date');
+  if (!node) return;
+  const now = new Date();
+  const days = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+  node.textContent = `${days[now.getDay()]} ${now.getDate()}/${now.getMonth() + 1}`;
+}
+
 /* ---------------------------------------------------------------- chrome */
 
 function wireChrome() {
+  paintTopbarDate();
   /* theme ---------------------------------------------------------------- */
   const themeButton = $('#theme-toggle');
   const syncThemeIcon = () => {
@@ -366,6 +406,8 @@ function wireChrome() {
   document.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
+      // On narrower screens the field is folded behind its button.
+      $('.topbar')?.classList.add('is-searching');
       $('#global-search').focus();
       $('#global-search').select();
     }
@@ -698,6 +740,11 @@ function watchNotifications() {
     const unread = items.filter((n) => !n.read);
 
     $('#notif-dot').hidden = unread.length === 0;
+    const count = $('#notif-count');
+    if (count) {
+      count.textContent = unread.length > 99 ? '99+' : String(unread.length);
+      count.hidden = unread.length === 0;
+    }
     const badge = $('[data-badge="notifications"]');
     if (badge) {
       badge.textContent = unread.length > 99 ? '99+' : String(unread.length);

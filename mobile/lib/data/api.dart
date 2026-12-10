@@ -7,7 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// Calls the same privileged backend the website calls.
 ///
 /// Cloud Functions need the Blaze plan, so this deployment serves the callables
-/// through a Netlify adapter instead. That adapter speaks the Firebase callable
+/// through an HTTP adapter (a Vercel Function) instead. That adapter speaks the Firebase callable
 /// protocol exactly — `{"data": …}` in, `{"result": …}` or `{"error": …}` out —
 /// so one client works against either, and the `cloud_functions` package is not
 /// used precisely because it would only ever reach the Firebase one.

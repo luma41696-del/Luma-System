@@ -7,7 +7,7 @@
  */
 
 import { session } from './auth.js';
-import { can, isAdmin, JOB_ROLES, DEPARTMENTS, PERMISSION_PRESETS, PERMISSIONS, departmentsOf, departmentsLabel,
+import { can, isAdmin, JOB_ROLES, CURRENT_JOB_ROLES, ROLE_PRESET, DEPARTMENTS, PERMISSION_PRESETS, PERMISSIONS, departmentsOf, departmentsLabel,
          PERMISSION_GROUPS, rolesLabel, ROLE_LABELS } from './permissions.js';
 import {
   $, $$, esc, attr, refreshIcons, render as mount, avatarHTML, avatarWithPresence,
@@ -53,7 +53,7 @@ export async function render(container) {
         <input class="input" id="f-search" type="search" placeholder="ابحث بالاسم أو اسم المستخدم…">
         <select class="select" id="f-role">
           <option value="all">كل المسميات</option>
-          ${Object.entries(JOB_ROLES).map(([k, v]) => `<option value="${k}">${esc(v.ar)}</option>`).join('')}
+          ${Object.entries(JOB_ROLES).map(([k, v]) => `<option value="${k}">${esc(v.ar)}${v.legacy ? ' (سابق)' : ''}</option>`).join('')}
         </select>
         <select class="select" id="f-dept">
           <option value="all">كل الأقسام</option>
@@ -248,10 +248,11 @@ export function openEmployeeModal() {
         <div class="field">
           <label class="field__label">المسميات الوظيفية <span class="req">*</span></label>
           <div class="chip-select" id="e-roles">
-            ${Object.entries(JOB_ROLES).map(([k, v]) => `
-              <button type="button" class="chip-toggle" data-role="${attr(k)}">${esc(v.ar)}</button>`).join('')}
+            ${CURRENT_JOB_ROLES.map((k) => `
+              <button type="button" class="chip-toggle" data-role="${attr(k)}" style="--chip:${JOB_ROLES[k].color}">
+                <i data-lucide="${attr(JOB_ROLES[k].icon)}"></i> ${esc(JOB_ROLES[k].ar)}</button>`).join('')}
           </div>
-          <div class="field__hint">يمكن اختيار أكثر من مسمى (مثل: مصمم جرافيك + مونتير).</div>
+          <div class="field__hint">يمكن اختيار أكثر من مسمى (مثل: مصمم جرافيك + مونتير). الأكاونت مانيجر هو مسؤول الفريق وترتيب المهام.</div>
         </div>
 
         <div class="divider-label">الصلاحيات</div>
@@ -301,9 +302,18 @@ export function openEmployeeModal() {
               selectedDepts.add(dept);
               api.$(`[data-dept="${dept}"]`)?.classList.add('is-on');
             }
+            // A title with its own permission set (the account manager leads
+            // the team) proposes it — unless a set was already chosen by hand.
+            const presetSelect = api.$('#e-preset');
+            if (ROLE_PRESET[role] && !presetTouched && presetSelect.querySelector(`option[value="${ROLE_PRESET[role]}"]`)) {
+              presetSelect.value = ROLE_PRESET[role];
+              presetSelect.dispatchEvent(new Event('change'));
+              presetTouched = false;
+            }
           }
         });
       });
+      let presetTouched = false;
 
       /* departments */
       $$('[data-dept]', api.root).forEach((chipButton) => {
@@ -339,6 +349,7 @@ export function openEmployeeModal() {
       paintPerms();
 
       api.$('#e-preset').addEventListener('change', (e) => {
+        presetTouched = true;
         const preset = PERMISSION_PRESETS[e.target.value];
         accountRole = preset.role;
         selectedPerms.clear();

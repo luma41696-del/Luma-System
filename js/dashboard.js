@@ -1,33 +1,36 @@
 /**
  * Home dashboard. Renders one of two layouts depending on the viewer:
- *   • dashboard.viewCompany  → company-wide manager view
+ *   • dashboard.viewCompany, or a team lead who edits every task (the account
+ *     manager runs the team) → the team view
  *   • otherwise              → personal employee view
  * Both are driven by live Firestore data, never by placeholder numbers.
  */
 
 import { session } from './auth.js';
-import { can, rolesLabel, JOB_ROLES } from './permissions.js';
-import { $, $$, esc, attr, render as mount, refreshIcons, avatarHTML, avatarWithPresence, emptyState } from './utils/dom.js';
+import { can, rolesLabel, isTeamLead, DEPARTMENT_META, departmentBadge } from './permissions.js';
+import { $, $$, esc, attr, refreshIcons, avatarHTML, avatarWithPresence, avatarStack, emptyState } from './utils/dom.js';
 import { reportError, toastSuccess } from './utils/toast.js';
 import {
   col, query, where, orderBy, limit, onSnapshot, getMany, getDirectory, getUsers
 } from './utils/api.js';
 import {
-  TASK_STATUSES, PRIORITIES, summarize, dailySeries, sortTasks, isOverdue, isDueToday,
-  progressOf, statusLabel, myTasksQuery, allTasksQuery, watchTasks
+  TASK_STATUSES, PRIORITIES, WORK_TYPES, TASK_TYPE_ORDER, summarize, dailySeries, isOverdue,
+  typeOf, departmentOfTask, myTasksQuery, allTasksQuery, watchTasks
 } from './utils/task-model.js';
 import {
   formatDate, formatTime, formatDuration, timeAgo, toMillis, AR_DAYS_SHORT,
-  startOfMonth, weekdayIndex, dayKey, isToday
+  startOfMonth, weekdayIndex, dayKey, isToday, monthTitle
 } from './utils/format.js';
+import { recordTable } from './utils/record-table.js';
 import {
   watchAllPresence, presence, onSelfPresence, WORK_STATES,
   confirmStartBreak, confirmEndBreak
 } from './utils/presence.js';
-import { lineChart, doughnutChart, barChart, releaseCharts } from './utils/charts.js';
+import { doughnutChart, barChart, releaseCharts } from './utils/charts.js';
 
 export async function render(container, ctx) {
-  const isManagerView = can(session.claims, 'dashboard.viewCompany');
+  const isManagerView = can(session.claims, 'dashboard.viewCompany') ||
+    (can(session.claims, 'dashboard.viewTeam') && can(session.claims, 'tasks.editAll'));
 
   container.innerHTML = `
     <div class="page__inner">
@@ -91,99 +94,137 @@ function createScope(root) {
 }
 
 /* ========================================================================== */
+/* Layout                                                                     */
+/* ========================================================================== */
+
+/**
+ * Both home pages share one frame, top to bottom:
+ *
+ *   greeting + the day's main actions
+ *   the quick-add line            — a task in one line and Enter
+ *   month progress · four numbers · the last two weeks as bars
+ *   the open tasks as a sortable table, with the calendar beside it
+ *   (team view) the team's open work, who is carrying what, who is in
+ *
+ * The employee sees their own work; whoever runs the company (or leads the
+ * team, like the account manager) sees everyone's.
+ */
+function frameHTML({ title, sub, actions, team }) {
+  return `
+    <section class="hello">
+      <div class="hello__text">
+        <div class="hello__eyebrow">${team ? 'لوحة الفريق' : 'لوحتي'}</div>
+        <h1 class="hello__title">${title}</h1>
+        <p class="hello__sub">${sub}</p>
+      </div>
+      <span class="hello__mark" aria-hidden="true"><span class="logo-mark"></span></span>
+      <div class="hello__actions">
+        <span class="pill-chip"><i data-lucide="calendar"></i>
+          ${esc(monthTitle(new Date().getFullYear(), new Date().getMonth()))}</span>
+        ${actions}
+      </div>
+    </section>
+
+    <div id="break-banner"></div>
+    <div id="quick-task"></div>
+
+    <div class="dash-grid">
+      <section class="card dash-progress dash-span-4" id="dash-progress">
+        ${'<div class="skeleton skeleton--row"></div>'.repeat(4)}
+      </section>
+
+      <section class="kpi-grid dash-span-4" id="dash-kpis">
+        ${'<div class="skeleton skeleton--card"></div>'.repeat(4)}
+      </section>
+
+      <section class="card dash-chart dash-span-4">
+        <div class="card__head">
+          <div>
+            <div class="card__title">${team ? 'إنجاز الفريق' : 'إنجازي'}</div>
+            <div class="card__sub">آخر 14 يوماً — المكتملة والجديدة</div>
+          </div>
+        </div>
+        <div class="chart-box" style="height:210px"><canvas id="chart-daily"></canvas></div>
+      </section>
+
+      <div class="dash-span-8" id="rt-open"></div>
+
+      <aside class="dash-span-4 dash-side">
+        <section class="card card--pad-sm">
+          <div class="card__head">
+            <div class="card__title"><i data-lucide="calendar-days"></i> التقويم</div>
+            <a class="card__link" href="#/calendar">التقويم الكامل</a>
+          </div>
+          <div id="mini-calendar"></div>
+        </section>
+        <section class="card">
+          <div class="card__head">
+            <div class="card__title"><i data-lucide="${team ? 'inbox' : 'bell'}"></i> ${team ? 'طلبات بانتظار القرار' : 'آخر الإشعارات'}</div>
+            <a class="card__link" href="${team ? '#/documents' : '#/notifications'}">الكل</a>
+          </div>
+          <div id="${team ? 'pending-requests' : 'latest-notifications'}">${'<div class="skeleton skeleton--row"></div>'.repeat(3)}</div>
+        </section>
+      </aside>
+
+      ${team ? `
+      <div class="dash-span-8" id="rt-workload"></div>
+      <aside class="dash-span-4 dash-side">
+        <section class="card">
+          <div class="card__head">
+            <div class="card__title"><i data-lucide="radio"></i> الفريق الآن</div>
+            <a class="card__link" href="#/team">التفاصيل</a>
+          </div>
+          <div id="presence-summary"></div>
+          <div class="list-divider"></div>
+          <div id="team-now"></div>
+        </section>
+        <section class="card">
+          <div class="card__head"><div class="card__title"><i data-lucide="pie-chart"></i> توزيع المهام</div></div>
+          <div class="chart-box" style="height:220px"><canvas id="chart-status"></canvas></div>
+        </section>
+      </aside>` : `
+      <section class="card dash-span-8">
+        <div class="card__head">
+          <div class="card__title"><i data-lucide="history"></i> نشاطي الأخير</div>
+        </div>
+        <div id="my-activity"></div>
+      </section>
+      <aside class="dash-span-4 dash-side">
+        <section class="card">
+          <div class="card__head">
+            <div class="card__title"><i data-lucide="users"></i> الفريق الآن</div>
+            <a class="card__link" href="#/team">الفريق</a>
+          </div>
+          <div id="team-now">${'<div class="skeleton skeleton--row"></div>'.repeat(3)}</div>
+        </section>
+      </aside>`}
+    </div>`;
+}
+
+/* ========================================================================== */
 /* Employee dashboard                                                         */
 /* ========================================================================== */
 
 async function renderEmployee(root, scope) {
   const profile = session.profile || {};
   const firstName = (profile.displayName || '').split(' ')[0];
+  const canCreate = can(session.claims, 'tasks.create');
 
-  root.innerHTML = `
-    <div class="page-head">
-      <div>
-        <div class="page-head__title">${greeting()} ${esc(firstName)} 👋</div>
-        <div class="page-head__sub">${esc(todayLine())}</div>
-      </div>
-      <div class="page-head__actions">
-        <span id="break-action"></span>
-        <button class="btn btn--primary" id="add-personal-task">
-          <i data-lucide="plus"></i> مهمة شخصية
-        </button>
-      </div>
-    </div>
-
-    <div id="break-banner"></div>
-
-    <div class="grid grid-4" id="emp-stats">
-      ${'<div class="skeleton skeleton--card"></div>'.repeat(4)}
-    </div>
-
-    <div class="grid grid-main mt-4">
-      <div class="flex-col gap-4">
-        <div class="card" id="today-tasks">
-          <div class="card__head">
-            <div class="card__title"><i data-lucide="calendar-check"></i> مهام اليوم</div>
-            <a class="card__link" href="#/my-tasks">عرض الكل</a>
-          </div>
-          <div id="today-tasks-body">${'<div class="skeleton skeleton--row"></div>'.repeat(3)}</div>
-        </div>
-
-        <div class="card">
-          <div class="card__head">
-            <div class="card__title"><i data-lucide="trending-up"></i> إنتاجيتي — آخر 7 أيام</div>
-            <span class="card__sub" id="productivity-note"></span>
-          </div>
-          <div class="chart-box" style="height:230px"><canvas id="chart-productivity"></canvas></div>
-        </div>
-
-        <div class="card">
-          <div class="card__head">
-            <div class="card__title"><i data-lucide="list-checks"></i> المهام القادمة</div>
-          </div>
-          <div id="upcoming-tasks">${'<div class="skeleton skeleton--row"></div>'.repeat(3)}</div>
-        </div>
-      </div>
-
-      <div class="flex-col gap-4">
-        <div class="card card--pad-sm">
-          <div class="card__head">
-            <div class="card__title"><i data-lucide="calendar-days"></i> تقويمي</div>
-            <a class="card__link" href="#/calendar">التقويم الكامل</a>
-          </div>
-          <div id="mini-calendar"></div>
-        </div>
-
-        <div class="card">
-          <div class="card__head">
-            <div class="card__title"><i data-lucide="bell"></i> آخر الإشعارات</div>
-            <a class="card__link" href="#/notifications">الكل</a>
-          </div>
-          <div id="latest-notifications">${'<div class="skeleton skeleton--row"></div>'.repeat(3)}</div>
-        </div>
-
-        <div class="card">
-          <div class="card__head">
-            <div class="card__title"><i data-lucide="users"></i> الفريق الآن</div>
-            <a class="card__link" href="#/team">الفريق</a>
-          </div>
-          <div id="team-now">${'<div class="skeleton skeleton--row"></div>'.repeat(3)}</div>
-        </div>
-
-        <div class="card">
-          <div class="card__head">
-            <div class="card__title"><i data-lucide="history"></i> نشاطي الأخير</div>
-          </div>
-          <div id="my-activity"></div>
-        </div>
-      </div>
-    </div>`;
-
+  root.innerHTML = frameHTML({
+    team: false,
+    title: `${greeting()}، ${esc(firstName)}`,
+    sub: `${esc(todayLine())} — تابع مهامك، راقب تقدّمك وحالة عملك.`,
+    actions: `
+      <span id="break-action"></span>
+      <a class="btn btn--secondary" href="#/my-tasks"><i data-lucide="check-square"></i> مهامي</a>
+      <button class="btn btn--primary" id="dash-new-task"><i data-lucide="plus"></i> ${canCreate ? 'مهمة جديدة' : 'مهمة شخصية'}</button>`
+  });
   refreshIcons(root);
 
-  $('#add-personal-task', root).addEventListener('click', async () => {
-    const mod = await import('./tasks.js');
-    mod.openTaskModal({ personal: true });
+  $('#dash-new-task', root).addEventListener('click', async () => {
+    (await import('./task-add.js')).openNewTaskDialog({ personal: !canCreate });
   });
+  mountQuickTask($('#quick-task', root), scope, { personal: !canCreate });
 
   /* ------------------------------------------------------ break controls */
   // One timer for the banner, replaced on every repaint rather than piling up.
@@ -199,7 +240,7 @@ async function renderEmployee(root, scope) {
     if (!host) return;
     host.innerHTML = onBreak
       ? `<button class="btn btn--success" id="break-toggle"><i data-lucide="play"></i> إنهاء الاستراحة</button>`
-      : `<button class="btn btn--secondary" id="break-toggle"><i data-lucide="coffee"></i> بدء استراحة</button>`;
+      : `<button class="btn btn--secondary" id="break-toggle"><i data-lucide="coffee"></i> استراحة</button>`;
     refreshIcons(host);
     $('#break-toggle', host).addEventListener('click', async () => {
       try { onBreak ? await confirmEndBreak() : await confirmStartBreak(); }
@@ -233,61 +274,44 @@ async function renderEmployee(root, scope) {
   }
 
   /* ------------------------------------------------------------- tasks */
+  const openTable = recordTable($('#rt-open', root), {
+    id: 'home-mine',
+    title: 'مهامي المفتوحة',
+    icon: 'list-todo',
+    columns: taskColumns({ withPeople: false }),
+    sort: { key: 'due', dir: 'asc' },
+    href: (t) => `#/tasks/${t.id}`,
+    limit: 12,
+    moreHref: '#/my-tasks',
+    empty: { icon: 'coffee', title: 'لا مهام مفتوحة', text: 'كل شيء منجز — استغل الوقت في التخطيط.' }
+  });
+
   scope.add(watchTasks(myTasksQuery(session.uid), (tasks) => {
     if (!scope.live) return;
     const $r = (sel) => $(sel, root);
-    const stats = summarize(tasks, { uid: session.uid });
+    const live = tasks.filter((t) => !t.deleted);
+    const stats = summarize(live, { uid: session.uid });
 
-    $r('#emp-stats').innerHTML = [
-      statCard('check-circle-2', 'success', stats.completedToday, 'أُنجزت اليوم'),
-      statCard('calendar-check', 'brand', stats.completedWeek, 'أُنجزت هذا الأسبوع'),
-      statCard('list-todo', 'info', stats.open, 'مهام متبقية'),
-      statCard('alert-triangle', 'danger', stats.overdue, 'مهام متأخرة')
+    paintProgress($r('#dash-progress'), live, stats, { team: false });
+    $r('#dash-kpis').innerHTML = [
+      kpi({ accent: true, icon: 'list-todo', label: 'مهامي المفتوحة', value: stats.open,
+        chip: stats.completedToday ? `↑ ${stats.completedToday}` : '', chipUp: true, foot: 'أُنجزت اليوم' }),
+      kpi({ icon: 'calendar-clock', label: 'مستحقة اليوم', value: stats.dueToday, foot: 'قبل نهاية اليوم' }),
+      kpi({ icon: 'alert-triangle', label: 'متأخرة', value: stats.overdue,
+        chip: stats.overdue ? 'تحتاج متابعة' : '', chipUp: false, foot: stats.overdue ? '' : 'لا شيء متأخر' }),
+      kpi({ icon: 'check-check', label: 'أُنجزت هذا الأسبوع', value: stats.completedWeek,
+        foot: `نسبة الإنجاز ${stats.completionRate}%` })
     ].join('');
-    refreshIcons($r('#emp-stats'));
+    refreshIcons($r('#dash-kpis'));
 
-    // Today's tasks: due today, overdue, or simply open with no due date set
-    // at all — an undated task is still active work, and without this it fell
-    // into a blind spot (not "due today", not "upcoming" either) and silently
-    // never appeared on the dashboard despite showing fine in the full list.
-    const openNoDate = (t) => !t.dueAt && t.status !== 'completed' && t.status !== 'cancelled';
-    const todays = sortTasks(tasks.filter((t) =>
-      isDueToday(t) || (isOverdue(t) && t.status !== 'completed') || openNoDate(t)));
-    $r('#today-tasks-body').innerHTML = todays.length
-      ? todays.slice(0, 6).map(taskRow).join('')
-      : emptyState({ icon: 'coffee', title: 'لا توجد مهام لليوم', text: 'استغل الوقت في التخطيط أو ساعد زميلاً في مهمة.' });
-    refreshIcons($r('#today-tasks-body'));
-
-    // Upcoming
-    const upcoming = sortTasks(
-      tasks.filter((t) => t.status !== 'completed' && t.status !== 'cancelled' &&
-        toMillis(t.dueAt) > Date.now()), 'due'
-    ).slice(0, 5);
-    $r('#upcoming-tasks').innerHTML = upcoming.length
-      ? upcoming.map(taskRow).join('')
-      : emptyState({ icon: 'calendar', title: 'لا مهام قادمة', text: 'كل شيء تحت السيطرة.' });
-    refreshIcons($r('#upcoming-tasks'));
-
-    // Productivity chart
-    const daily = dailySeries(tasks, 7);
-    scope.chart(lineChart('chart-productivity',
-      daily.map((d) => AR_DAYS_SHORT[weekdayIndex(d.date)]),
-      [
-        { label: 'مكتملة', data: daily.map((d) => d.completed), color: getComputedStyle(document.documentElement).getPropertyValue('--success').trim() },
-        { label: 'جديدة', data: daily.map((d) => d.created), color: getComputedStyle(document.documentElement).getPropertyValue('--info').trim(), fill: false }
-      ]));
-    $r('#productivity-note').textContent =
-      `نسبة الإنجاز ${stats.completionRate}% · متوسط الإنهاء ${formatDuration(stats.avgCompletionMs)}`;
-
-    // Mini calendar
-    renderMiniCalendar($r('#mini-calendar'), tasks);
-
-    // Activity
-    $r('#my-activity').innerHTML = buildActivity(tasks);
+    openTable.update(live.filter(isOpenTask));
+    paintDailyChart(scope, live);
+    renderMiniCalendar($r('#mini-calendar'), live);
+    $r('#my-activity').innerHTML = buildActivity(live);
     refreshIcons($r('#my-activity'));
   }, (err) => {
     if (!scope.live) return;
-    $('#emp-stats', root).innerHTML = `<div class="card">${esc(err.message)}</div>`;
+    $('#dash-kpis', root).innerHTML = `<div class="card">${esc(err.message)}</div>`;
   }));
 
   /* ----------------------------------------------------- notifications */
@@ -319,99 +343,70 @@ async function renderEmployee(root, scope) {
 }
 
 /* ========================================================================== */
-/* Manager dashboard                                                          */
+/* Manager / team-lead dashboard                                              */
 /* ========================================================================== */
 
 async function renderManager(root, scope) {
   const profile = session.profile || {};
+  const lead = isTeamLead(profile);
 
-  root.innerHTML = `
-    <div class="page-head">
-      <div>
-        <div class="page-head__title">${greeting()} ${esc((profile.displayName || '').split(' ')[0])}</div>
-        <div class="page-head__sub">${esc(todayLine())} — نظرة عامة على أداء الوكالة</div>
-      </div>
-      <div class="page-head__actions">
-        <a class="btn btn--secondary" href="#/reports"><i data-lucide="bar-chart-3"></i> التقارير</a>
-        <button class="btn btn--primary" id="new-task-btn"><i data-lucide="plus"></i> مهمة جديدة</button>
-      </div>
-    </div>
-
-    <div class="grid grid-4" id="mgr-stats">${'<div class="skeleton skeleton--card"></div>'.repeat(4)}</div>
-
-    <div class="grid grid-4 mt-4" id="mgr-stats-2">${'<div class="skeleton skeleton--card"></div>'.repeat(4)}</div>
-
-    <div class="grid grid-main-wide mt-4">
-      <div class="flex-col gap-4">
-        <div class="card">
-          <div class="card__head">
-            <div class="card__title"><i data-lucide="users"></i> حِمل العمل حسب الموظف</div>
-            <a class="card__link" href="#/employees">إدارة الموظفين</a>
-          </div>
-          <div id="workload">${'<div class="skeleton skeleton--row"></div>'.repeat(4)}</div>
-        </div>
-
-        <div class="card">
-          <div class="card__head">
-            <div class="card__title"><i data-lucide="activity"></i> إنجاز المهام — آخر 14 يوم</div>
-          </div>
-          <div class="chart-box" style="height:250px"><canvas id="chart-company"></canvas></div>
-        </div>
-
-        <div class="card">
-          <div class="card__head">
-            <div class="card__title"><i data-lucide="briefcase"></i> تقدم العملاء</div>
-            <a class="card__link" href="#/clients">كل العملاء</a>
-          </div>
-          <div id="client-progress">${'<div class="skeleton skeleton--row"></div>'.repeat(3)}</div>
-        </div>
-      </div>
-
-      <div class="flex-col gap-4">
-        <div class="card">
-          <div class="card__head">
-            <div class="card__title"><i data-lucide="radio"></i> حالة الفريق الآن</div>
-            <a class="card__link" href="#/team">التفاصيل</a>
-          </div>
-          <div id="presence-summary"></div>
-          <div class="list-divider"></div>
-          <div id="team-now"></div>
-        </div>
-
-        <div class="card">
-          <div class="card__head">
-            <div class="card__title"><i data-lucide="inbox"></i> طلبات بانتظار القرار</div>
-            <a class="card__link" href="#/documents">الكل</a>
-          </div>
-          <div id="pending-requests">${'<div class="skeleton skeleton--row"></div>'.repeat(2)}</div>
-        </div>
-
-        <div class="card">
-          <div class="card__head">
-            <div class="card__title"><i data-lucide="pie-chart"></i> توزيع المهام</div>
-          </div>
-          <div class="chart-box" style="height:250px"><canvas id="chart-status"></canvas></div>
-        </div>
-
-        <div class="card">
-          <div class="card__head">
-            <div class="card__title"><i data-lucide="history"></i> نشاط الفريق</div>
-          </div>
-          <div id="team-activity"></div>
-        </div>
-      </div>
-    </div>`;
-
+  root.innerHTML = frameHTML({
+    team: true,
+    title: `${greeting()}، ${esc((profile.displayName || '').split(' ')[0])}`,
+    sub: lead
+      ? `${esc(todayLine())} — أنت مسؤول الفريق: وزّع المهام ورتّب أولوياتها وتابع الإنجاز.`
+      : `${esc(todayLine())} — نظرة عامة على مهام الفريق وأداء الوكالة.`,
+    actions: `
+      <a class="btn btn--secondary" href="#/tasks"><i data-lucide="kanban-square"></i> لوحة المهام</a>
+      ${can(session.claims, 'reports.view') ? '<a class="btn btn--secondary" href="#/reports"><i data-lucide="bar-chart-3"></i> التقارير</a>' : ''}
+      <button class="btn btn--primary" id="dash-new-task"><i data-lucide="plus"></i> مهمة جديدة</button>`
+  });
   refreshIcons(root);
 
-  $('#new-task-btn', root).addEventListener('click', async () => {
-    (await import('./tasks.js')).openTaskModal();
+  $('#dash-new-task', root).addEventListener('click', async () => {
+    (await import('./task-add.js')).openNewTaskDialog();
   });
+  mountQuickTask($('#quick-task', root), scope, { personal: false });
 
   const directory = await getDirectory().catch(() => []);
   if (!scope.live) return;
   const people = Object.fromEntries(directory.map((u) => [u.id, u]));
   const $r = (sel) => $(sel, root);
+
+  const openTable = recordTable($r('#rt-open'), {
+    id: 'home-team',
+    title: 'مهام الفريق المفتوحة',
+    icon: 'list-todo',
+    columns: taskColumns({ withPeople: true, people }),
+    sort: { key: 'due', dir: 'asc' },
+    href: (t) => `#/tasks/${t.id}`,
+    limit: 14,
+    moreHref: '#/tasks',
+    empty: { icon: 'check-circle-2', title: 'لا مهام مفتوحة', text: 'كل مهام الفريق منجزة.' }
+  });
+
+  const workloadTable = recordTable($r('#rt-workload'), {
+    id: 'home-workload',
+    title: 'حِمل العمل حسب الموظف',
+    icon: 'users',
+    columns: [
+      { key: 'name', label: 'الموظف', sort: (r) => r.user.displayName || '', strong: true,
+        render: (r) => `<span class="rt-person">${avatarHTML(r.user, 'xs')}<span>${esc(r.user.displayName || '')}</span></span>` },
+      { key: 'role', label: 'المسمى', sort: (r) => rolesLabel(r.user.roles),
+        render: (r) => `<span class="text-muted">${esc(rolesLabel(r.user.roles))}</span>` },
+      { key: 'open', label: 'مفتوحة', sort: (r) => r.open, align: 'end',
+        render: (r) => `<span class="num fw-700">${r.open}</span>` },
+      { key: 'overdue', label: 'متأخرة', sort: (r) => r.overdue, align: 'end',
+        render: (r) => r.overdue ? `<span class="rt-dot rt-dot--danger">${r.overdue}</span>` : '<span class="text-muted">—</span>' },
+      { key: 'rate', label: 'الإنجاز', sort: (r) => r.rate,
+        render: (r) => `<div class="rt-progress"><div class="progress"><div class="progress__bar" style="width:${r.rate}%"></div></div><span class="num">${r.rate}%</span></div>` }
+    ],
+    sort: { key: 'open', dir: 'desc' },
+    href: (r) => `#/employees/${r.uid}`,
+    moreHref: can(session.claims, 'employees.view') ? '#/employees' : '#/team',
+    moreLabel: 'الفريق',
+    empty: { icon: 'users', title: 'لا توجد مهام مُسندة بعد' }
+  });
 
   /* ------------------------------------------------------------ tasks */
   scope.add(watchTasks(allTasksQuery(), (tasks) => {
@@ -419,90 +414,34 @@ async function renderManager(root, scope) {
     const live = tasks.filter((t) => !t.deleted);
     const stats = summarize(live);
 
-    $r('#mgr-stats').innerHTML = [
-      statCard('layers', 'brand', stats.total, 'إجمالي المهام'),
-      statCard('check-circle-2', 'success', stats.completed, 'مهام مكتملة'),
-      statCard('list-todo', 'info', stats.open, 'مهام متبقية'),
-      statCard('alert-triangle', 'danger', stats.overdue, 'مهام متأخرة')
+    paintProgress($r('#dash-progress'), live, stats, { team: true });
+    $r('#dash-kpis').innerHTML = [
+      kpi({ accent: true, icon: 'layers', label: 'المهام المفتوحة', value: stats.open,
+        chip: stats.completedToday ? `↑ ${stats.completedToday}` : '', chipUp: true, foot: 'أُنجزت اليوم' }),
+      kpi({ icon: 'calendar-clock', label: 'مستحقة اليوم', value: stats.dueToday, foot: `${stats.inProgress} قيد التنفيذ` }),
+      kpi({ icon: 'alert-triangle', label: 'متأخرة', value: stats.overdue,
+        chip: stats.overdue ? 'تحتاج متابعة' : '', chipUp: false, foot: stats.overdue ? '' : 'لا شيء متأخر' }),
+      kpi({ icon: 'eye', label: 'بانتظار المراجعة', value: stats.review, foot: `نسبة الإنجاز ${stats.completionRate}%` })
     ].join('');
+    refreshIcons($r('#dash-kpis'));
 
-    $r('#mgr-stats-2').innerHTML = [
-      statCard('loader', 'warning', stats.inProgress, 'قيد التنفيذ'),
-      statCard('eye', 'purple', stats.review, 'قيد المراجعة'),
-      statCard('calendar-clock', 'info', stats.dueToday, 'مستحقة اليوم'),
-      statCard('percent', 'success', `${stats.completionRate}%`, 'نسبة الإنجاز')
-    ].join('');
-    refreshIcons($r('#mgr-stats'));
-    refreshIcons($r('#mgr-stats-2'));
+    openTable.update(live.filter(isOpenTask));
 
-    /* workload per employee */
-    const rows = Object.entries(stats.byAssignee)
-      .map(([uid, value]) => ({ uid, user: people[uid], ...value }))
-      .filter((r) => r.user)
-      .sort((a, b) => b.open - a.open)
-      .slice(0, 8);
+    workloadTable.update(Object.entries(stats.byAssignee)
+      .map(([uid, value]) => ({
+        uid, user: people[uid], ...value,
+        rate: value.total ? Math.round((value.completed / value.total) * 100) : 0
+      }))
+      .filter((r) => r.user && r.user.status !== 'disabled'));
 
-    $r('#workload').innerHTML = rows.length ? rows.map((r) => {
-      const rate = r.total ? Math.round((r.completed / r.total) * 100) : 0;
-      return `
-        <a class="list-row" href="#/employees/${attr(r.uid)}">
-          ${avatarHTML(r.user)}
-          <div class="list-row__body">
-            <div class="list-row__title">${esc(r.user.displayName)}</div>
-            <div class="list-row__sub">${esc(rolesLabel(r.user.roles))}</div>
-            <div class="progress mt-2"><div class="progress__bar" style="width:${rate}%"></div></div>
-          </div>
-          <div style="text-align:center;min-width:120px">
-            <div class="flex gap-2 justify-center">
-              <span class="badge badge--info">${r.open} مفتوحة</span>
-              ${r.overdue ? `<span class="badge badge--danger">${r.overdue} متأخرة</span>` : ''}
-            </div>
-            <div class="fs-xs text-muted mt-2">${r.completed} مكتملة من ${r.total}</div>
-          </div>
-        </a>`;
-    }).join('') : emptyState({ icon: 'users', title: 'لا توجد مهام مُسندة بعد' });
-    refreshIcons($r('#workload'));
+    paintDailyChart(scope, live);
+    renderMiniCalendar($r('#mini-calendar'), live);
 
-    /* company trend */
-    const daily = dailySeries(live, 14);
-    scope.chart(lineChart('chart-company',
-      daily.map((d) => `${d.date.getDate()}`),
-      [
-        { label: 'مكتملة', data: daily.map((d) => d.completed), color: getComputedStyle(document.documentElement).getPropertyValue('--success').trim() },
-        { label: 'جديدة', data: daily.map((d) => d.created), color: getComputedStyle(document.documentElement).getPropertyValue('--info').trim(), fill: false }
-      ]));
-
-    /* status doughnut */
     const statusKeys = Object.keys(TASK_STATUSES).filter((k) => stats.byStatus[k] > 0);
     scope.chart(doughnutChart('chart-status',
       statusKeys.map((k) => TASK_STATUSES[k].ar),
       statusKeys.map((k) => stats.byStatus[k]),
       statusKeys.map((k) => cssColor(TASK_STATUSES[k].color))));
-
-    /* client progress */
-    const clientRows = Object.entries(stats.byClient)
-      .map(([id, v]) => ({ id, ...v }))
-      .sort((a, b) => b.total - a.total)
-      .slice(0, 6);
-    $r('#client-progress').innerHTML = clientRows.length ? clientRows.map((c) => {
-      const rate = c.total ? Math.round((c.completed / c.total) * 100) : 0;
-      return `
-        <a class="list-row" href="#/clients/${attr(c.id)}">
-          <div class="list-row__body">
-            <div class="flex justify-between items-center">
-              <span class="list-row__title">${esc(c.name)}</span>
-              <span class="fs-sm text-muted num">${c.completed}/${c.total}</span>
-            </div>
-            <div class="progress mt-2">
-              <div class="progress__bar ${rate === 100 ? 'progress__bar--success' : ''}" style="width:${rate}%"></div>
-            </div>
-          </div>
-        </a>`;
-    }).join('') : emptyState({ icon: 'briefcase', title: 'لا مهام مرتبطة بعملاء' });
-
-    /* activity feed */
-    $r('#team-activity').innerHTML = buildActivity(live, people);
-    refreshIcons($r('#team-activity'));
   }));
 
   /* --------------------------------------------------------- requests */
@@ -533,7 +472,14 @@ async function renderManager(root, scope) {
         </a>`).join('');
       refreshIcons(node);
     },
-    (err) => { console.warn('[luma] requests', err.code); }
+    (err) => {
+      console.warn('[luma] requests', err.code);
+      const node = $r('#pending-requests');
+      if (node && scope.live) {
+        node.innerHTML = emptyState({ icon: 'lock', title: 'الطلبات غير متاحة', text: 'تحتاج صلاحية اعتماد الطلبات.' });
+        refreshIcons(node);
+      }
+    }
   ));
 
   /* --------------------------------------------------------- presence */
@@ -541,41 +487,220 @@ async function renderManager(root, scope) {
 }
 
 /* ========================================================================== */
-/* Shared pieces                                                              */
+/* Home widgets                                                               */
 /* ========================================================================== */
 
-function statCard(icon, tone, value, label, delta = '') {
+const isOpenTask = (t) => t.status !== 'completed' && t.status !== 'cancelled';
+
+/** The columns of a task table, CRM-style: subject, client, due, status, priority. */
+function taskColumns({ withPeople, people = {} }) {
+  const columns = [
+    { key: 'title', label: 'المهمة', sort: (t) => t.title || '', strong: true,
+      render: (t) => {
+        const type = typeOf(t);
+        return `<span class="rt-task" style="--ev:${type.color}">
+          <span class="rt-task__icon"><i data-lucide="${attr(type.icon)}"></i></span>
+          <span class="rt-task__title">${esc(t.title || '')}</span></span>`;
+      } },
+    { key: 'client', label: 'العميل', sort: (t) => t.clientName || '',
+      render: (t) => t.clientName ? esc(t.clientName) : '<span class="text-muted">—</span>' }
+  ];
+  if (withPeople) {
+    columns.push({ key: 'who', label: 'القسم / المسؤول',
+      sort: (t) => people[t.responsibleId]?.displayName || DEPARTMENT_META[departmentOfTask(t)]?.short || '',
+      render: (t) => {
+        const owner = people[t.responsibleId];
+        if (owner) return `<span class="rt-person">${avatarHTML(owner, 'xs')}<span>${esc(owner.displayName || '')}</span></span>`;
+        return departmentBadge(departmentOfTask(t), { short: true }) ||
+          avatarStack((t.assignees || []).map((id) => people[id]).filter(Boolean), 3);
+      } });
+  }
+  columns.push(
+    { key: 'due', label: 'تاريخ الاستحقاق', sort: (t) => toMillis(t.dueAt) || null,
+      render: (t) => {
+        if (!t.dueAt) return '<span class="text-muted">بدون موعد</span>';
+        const late = isOverdue(t);
+        return `<span class="num${late ? ' text-danger fw-700' : ''}">${esc(shortDue(t.dueAt))}</span>`;
+      } },
+    { key: 'status', label: 'الحالة', sort: (t) => Object.keys(TASK_STATUSES).indexOf(t.status),
+      render: (t) => {
+        if (isOverdue(t)) return '<span class="rt-dot rt-dot--danger">متأخرة</span>';
+        const s = TASK_STATUSES[t.status] || {};
+        return `<span class="rt-dot" style="--dot:${s.color || 'var(--gray)'}">${esc(s.ar || t.status || '')}</span>`;
+      } },
+    { key: 'priority', label: 'الأولوية', sort: (t) => PRIORITIES[t.priority]?.weight || 0,
+      render: (t) => {
+        const p = PRIORITIES[t.priority] || PRIORITIES.medium;
+        return `<span class="rt-priority" style="--dot:${p.color}">${esc(p.ar)}</span>`;
+      } }
+  );
+  return columns;
+}
+
+/** One of the four number cards. The accent one is the headline figure. */
+function kpi({ accent = false, icon, label, value, chip = '', chipUp = true, foot = '' }) {
   return `
-    <div class="stat">
-      <span class="stat__icon stat__icon--${attr(tone)}"><i data-lucide="${attr(icon)}"></i></span>
-      <div class="stat__body">
-        <div class="stat__value num">${esc(value)}</div>
-        <div class="stat__label">${esc(label)}</div>
-        ${delta ? `<div class="stat__delta up">${esc(delta)}</div>` : ''}
+    <div class="kpi${accent ? ' kpi--accent' : ''}">
+      <div class="kpi__top">
+        <span class="kpi__label">${esc(label)}</span>
+        <span class="kpi__icon"><i data-lucide="${attr(icon)}"></i></span>
+      </div>
+      <div class="kpi__value num">${esc(value)}</div>
+      <div class="kpi__foot">
+        ${chip ? `<span class="kpi__chip ${chipUp ? 'is-up' : 'is-down'}">${esc(chip)}</span>` : ''}
+        <span>${esc(foot)}</span>
       </div>
     </div>`;
 }
 
-function taskRow(task) {
-  const overdue = isOverdue(task);
-  const status = TASK_STATUSES[task.status] || {};
-  return `
-    <a class="list-row" href="#/tasks/${attr(task.id)}">
-      <span class="stat__icon" style="width:34px;height:34px;background:var(--bg-inset);color:${status.color}">
-        <i data-lucide="${attr(status.icon || 'circle')}" class="icon-sm"></i>
-      </span>
-      <div class="list-row__body">
-        <div class="list-row__title truncate">${esc(task.title)}</div>
-        <div class="list-row__sub">
-          ${task.clientName ? esc(task.clientName) + ' · ' : ''}
-          ${task.dueAt ? esc(formatDate(task.dueAt, { short: true })) : 'بدون موعد'}
-        </div>
+/**
+ * The month at a glance: what share of this month's work is done, and how
+ * much of each kind is still open — the four kinds as small tiles, the way a
+ * balance card lists its wallets.
+ */
+function paintProgress(host, tasks, stats, { team }) {
+  if (!host) return;
+  const monthStart = startOfMonth().getTime();
+  const month = tasks.filter((t) => (toMillis(t.dueAt) || toMillis(t.createdAt)) >= monthStart);
+  const done = month.filter((t) => t.status === 'completed').length;
+  const rate = month.length ? Math.round((done / month.length) * 100) : 0;
+  const open = tasks.filter(isOpenTask);
+
+  host.innerHTML = `
+    <div class="card__head">
+      <div class="card__title">${team ? 'إنجاز الفريق هذا الشهر' : 'إنجازي هذا الشهر'}</div>
+      <span class="badge">${esc(monthTitle(new Date().getFullYear(), new Date().getMonth()))}</span>
+    </div>
+    <div class="dash-progress__value"><span class="num">${rate}</span><small>%</small></div>
+    <div class="dash-progress__meta">
+      <span class="kpi__chip is-up">${done} مكتملة</span>
+      <span class="text-muted">من ${month.length} مهمة هذا الشهر</span>
+    </div>
+    <div class="progress progress--lg mt-3"><div class="progress__bar" style="width:${rate}%"></div></div>
+    <div class="dash-progress__actions">
+      <a class="btn btn--primary" href="${team ? '#/tasks' : '#/my-tasks'}"><i data-lucide="list-checks"></i> ${team ? 'كل المهام' : 'مهامي'}</a>
+      <a class="btn btn--secondary" href="#/publishing"><i data-lucide="calendar-range"></i> جدول النشر</a>
+    </div>
+    <div class="type-tiles">
+      <div class="type-tiles__head">المفتوحة حسب النوع <span class="text-muted">· ${open.length}</span></div>
+      <div class="type-tiles__row">
+        ${['design', 'video', 'shoot', 'publish'].map((key) => {
+          const type = WORK_TYPES[key];
+          const count = open.filter((t) => t.workType === key).length;
+          return `
+            <div class="type-tile" style="--ev:${type.color}">
+              <span class="type-tile__icon"><i data-lucide="${attr(type.icon)}"></i></span>
+              <span class="type-tile__value num">${count}</span>
+              <span class="type-tile__label">${esc(type.ar)}</span>
+            </div>`;
+        }).join('')}
       </div>
-      ${overdue
-        ? '<span class="badge badge--danger">متأخرة</span>'
-        : `<span class="badge badge--${attr(status.badge || '')}">${esc(status.ar || '')}</span>`}
-    </a>`;
+    </div>`;
+  refreshIcons(host);
 }
+
+/** The last two weeks, completed against new, as paired bars. */
+function paintDailyChart(scope, tasks) {
+  const daily = dailySeries(tasks, 14);
+  scope.chart(barChart('chart-daily',
+    daily.map((d) => `${d.date.getDate()}`),
+    [
+      { label: 'مكتملة', data: daily.map((d) => d.completed), color: cssColor('var(--chart-done)'),
+        borderRadius: 999, barPercentage: 0.9, categoryPercentage: 0.78, maxBarThickness: 14 },
+      { label: 'جديدة', data: daily.map((d) => d.created), color: cssColor('var(--chart-new)'),
+        borderRadius: 999, barPercentage: 0.9, categoryPercentage: 0.78, maxBarThickness: 14 }
+    ]));
+}
+
+/**
+ * The quick-add line: write what the job is, pick its kind and day, Enter.
+ * It goes to the department that does that kind of work — the same as the
+ * full dialog, which "تفاصيل" opens with whatever was already typed.
+ */
+function mountQuickTask(host, scope, { personal }) {
+  if (!host) return;
+  let type = 'design';
+  const today = dayKey();
+  const tomorrow = dayKey(new Date(Date.now() + 86400000));
+
+  host.innerHTML = `
+    <form class="quick-task card" id="qt-form" autocomplete="off">
+      <span class="quick-task__icon"><i data-lucide="plus"></i></span>
+      <input class="quick-task__input" id="qt-title" maxlength="200"
+             placeholder="${personal ? 'اكتب مهمة شخصية واضغط Enter…' : 'اكتب مهمة جديدة واضغط Enter — تُسند للقسم مباشرة…'}"
+             aria-label="عنوان المهمة الجديدة">
+      <div class="quick-task__types" role="radiogroup" aria-label="نوع المهمة">
+        ${TASK_TYPE_ORDER.map((key) => `
+          <button type="button" class="qt-type" data-type="${attr(key)}" role="radio" style="--ev:${WORK_TYPES[key].color}"
+                  title="${attr(WORK_TYPES[key].long)}">
+            <i data-lucide="${attr(WORK_TYPES[key].icon)}"></i><span>${esc(WORK_TYPES[key].ar)}</span>
+          </button>`).join('')}
+      </div>
+      <select class="select select--sm quick-task__when" id="qt-day" aria-label="الموعد">
+        <option value="${today}">اليوم</option>
+        <option value="${tomorrow}">غداً</option>
+        <option value="${dayKey(new Date(Date.now() + 2 * 86400000))}">بعد غد</option>
+        <option value="${dayKey(new Date(Date.now() + 7 * 86400000))}">بعد أسبوع</option>
+        <option value="">بدون موعد</option>
+      </select>
+      <select class="select select--sm quick-task__when" id="qt-priority" aria-label="الأولوية">
+        ${Object.entries(PRIORITIES).map(([key, p]) => `<option value="${attr(key)}" ${key === 'medium' ? 'selected' : ''}>${esc(p.ar)}</option>`).join('')}
+      </select>
+      <button type="button" class="btn btn--ghost btn--sm" id="qt-more" title="فتح نموذج المهمة الكامل">تفاصيل</button>
+      <button type="submit" class="btn btn--primary btn--sm" id="qt-add"><i data-lucide="corner-down-left"></i> إضافة</button>
+    </form>`;
+  refreshIcons(host);
+
+  const form = $('#qt-form', host);
+  const paintType = () => $$('.qt-type', host).forEach((b) => {
+    const on = b.dataset.type === type;
+    b.classList.toggle('is-on', on);
+    b.setAttribute('aria-checked', String(on));
+  });
+  $$('.qt-type', host).forEach((b) => b.addEventListener('click', () => { type = b.dataset.type; paintType(); $('#qt-title', host).focus(); }));
+  paintType();
+
+  $('#qt-more', host).addEventListener('click', async () => {
+    const title = $('#qt-title', host).value.trim();
+    const day = $('#qt-day', host).value;
+    (await import('./task-add.js')).openNewTaskDialog({
+      personal, type, day: day || 'undated',
+      defaults: { ...(title ? { title } : {}), priority: $('#qt-priority', host).value }
+    });
+  });
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const input = $('#qt-title', host);
+    const title = input.value.trim();
+    if (!title) { input.focus(); return; }
+    const button = $('#qt-add', host);
+    button.classList.add('is-loading');
+    try {
+      const { quickCreateTask } = await import('./task-add.js');
+      const result = await quickCreateTask({
+        title, type, personal,
+        day: $('#qt-day', host).value || null,
+        priority: $('#qt-priority', host).value
+      });
+      if (!scope.live) return;
+      input.value = '';
+      input.focus();
+      const dept = DEPARTMENT_META[result.department];
+      toastSuccess(personal || !dept
+        ? 'تمت إضافة المهمة.'
+        : `أُضيفت المهمة إلى ${dept.ar}${result.members ? '' : ' — لا يوجد أعضاء في القسم بعد'}.`);
+    } catch (err) {
+      reportError(err, 'quick-task');
+    } finally {
+      button.classList.remove('is-loading');
+    }
+  });
+}
+
+/* ========================================================================== */
+/* Shared pieces                                                              */
+/* ========================================================================== */
 
 function buildActivity(tasks, people = null) {
   const events = [];
@@ -698,7 +823,7 @@ function renderMiniCalendar(host, tasks) {
     const today = isToday(date);
     cells.push(`
       <a href="#/calendar?date=${key}" class="mini-cal__day${today ? ' is-today' : ''}"
-         style="aspect-ratio:1;display:grid;place-items:center;border-radius:9px;font-size:var(--fs-sm);
+         style="aspect-ratio:1;display:grid;place-items:center;border-radius:50%;font-size:var(--fs-sm);
                 position:relative;color:${today ? 'var(--text-on-brand)' : 'var(--text-secondary)'};
                 background:${today ? 'var(--yellow)' : 'transparent'};font-weight:${today ? '800' : '500'}">
         <span class="num">${day}</span>
@@ -709,7 +834,7 @@ function renderMiniCalendar(host, tasks) {
 
   host.innerHTML = `
     <div class="fw-700 mb-3" style="text-align:center">
-      ${esc(formatDate(now, { withYear: true }).replace(/^\d+\s/, ''))}
+      ${esc(monthTitle(now.getFullYear(), now.getMonth()))}
     </div>
     <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:3px">
       ${AR_DAYS_SHORT.map((d) => `<div class="fs-2xs text-muted" style="text-align:center;padding-bottom:4px">${esc(d)}</div>`).join('')}
@@ -726,10 +851,21 @@ function greeting() {
   return 'مساء الخير';
 }
 
+const DAY_NAMES = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+
 function todayLine() {
   const now = new Date();
-  const days = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
-  return `${days[weekdayIndex(now)]} · ${formatDate(now)}`;
+  return `${DAY_NAMES[weekdayIndex(now)]} · ${formatDate(now)}`;
+}
+
+/** A due date the way a table wants it: «اليوم», «غداً», or «الخميس 18/12». */
+function shortDue(value) {
+  const date = new Date(toMillis(value));
+  const key = dayKey(date);
+  if (key === dayKey()) return 'اليوم';
+  if (key === dayKey(new Date(Date.now() + 86400000))) return 'غداً';
+  const year = date.getFullYear() === new Date().getFullYear() ? '' : `/${date.getFullYear()}`;
+  return `${DAY_NAMES[weekdayIndex(date)]} ${date.getDate()}/${date.getMonth() + 1}${year}`;
 }
 
 function cssColor(value) {

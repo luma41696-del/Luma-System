@@ -22,13 +22,21 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = __dirname;
-const OUT = path.join(ROOT, 'dist');
+const DIST = path.join(ROOT, 'dist');
+
+/**
+ * The system lives at luma-jo.com/system: the main site (another Vercel
+ * project) forwards that path here, so every file is published under the same
+ * prefix and the paths line up on both sides of the forward. All URLs inside
+ * the app are relative, so nothing else has to know the prefix.
+ */
+const BASE = 'system';
+const OUT = path.join(DIST, BASE);
 
 /** Everything the browser actually loads. */
 const FILES = [
   'index.html',
   'dashboard.html',
-  '404.html',
   'firebase-messaging-sw.js',
   // Installing the site on a phone (see js/pwa.js).
   'manifest.webmanifest',
@@ -75,20 +83,20 @@ function copyDir(src, dest, stats) {
  * Inject the public client keys from the build environment.
  *
  * These are *public* identifiers (a reCAPTCHA site key and a VAPID public key),
- * not secrets — but keeping them in Netlify's environment rather than in the
+ * not secrets — but keeping them in Vercel's environment rather than in the
  * committed HTML means each deploy target can carry its own values.
  *
- *   Netlify → Site settings → Environment variables
+ *   Vercel → Project → Settings → Environment Variables
  *     LUMA_APPCHECK_SITE_KEY = 6L...
  *     LUMA_FCM_VAPID_KEY     = BL...
  */
 function injectKeys(html) {
   const appCheck = process.env.LUMA_APPCHECK_SITE_KEY || '';
   const vapid = process.env.LUMA_FCM_VAPID_KEY || '';
-  // On Netlify the privileged handlers run as a Netlify Function rather than a
-  // Cloud Function, so the client is told where to send callable requests.
-  // NETLIFY is set automatically during a Netlify build.
-  const apiBase = process.env.LUMA_API_BASE || (process.env.NETLIFY ? '/api' : '');
+  // On Vercel the privileged handlers run as a Vercel Function (api/system.js)
+  // rather than a Cloud Function, so the client is told where to send callable
+  // requests. VERCEL is set automatically during a Vercel build.
+  const apiBase = process.env.LUMA_API_BASE || (process.env.VERCEL ? `/${BASE}/api` : '');
 
   if (!appCheck && !vapid && !apiBase) return html;
 
@@ -103,7 +111,7 @@ function injectKeys(html) {
 }
 
 function main() {
-  fs.rmSync(OUT, { recursive: true, force: true });
+  fs.rmSync(DIST, { recursive: true, force: true });
   fs.mkdirSync(OUT, { recursive: true });
 
   const stats = { files: 0, bytes: 0, skipped: [] };
@@ -136,6 +144,10 @@ function main() {
     copyDir(from, path.join(OUT, dir), stats);
   }
 
+  // The not-found page answers for any path, so it sits at the root and links
+  // to its styles absolutely.
+  fs.copyFileSync(path.join(ROOT, '404.html'), path.join(DIST, '404.html'));
+
   // Fail loudly rather than shipping a broken or unsafe bundle.
   const mustExist = ['index.html', 'dashboard.html', 'js/app.js', 'css/variables.css'];
   const missing = mustExist.filter((f) => !fs.existsSync(path.join(OUT, f)));
@@ -149,15 +161,15 @@ function main() {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) scan(full);
-      else if (denied(path.relative(OUT, full))) leaked.push(path.relative(OUT, full));
+      else if (denied(path.relative(DIST, full))) leaked.push(path.relative(DIST, full));
     }
-  })(OUT);
+  })(DIST);
   if (leaked.length) {
     console.error(`\n✗ refusing to publish — secret-looking files in dist: ${leaked.join(', ')}\n`);
     process.exit(1);
   }
 
-  console.log(`\n✓ dist ready — ${stats.files} files, ${(stats.bytes / 1024).toFixed(0)} KB`);
+  console.log(`\n✓ dist/${BASE} ready — ${stats.files} files, ${(stats.bytes / 1024).toFixed(0)} KB`);
   if (stats.skipped.length) console.log(`  skipped: ${stats.skipped.join(', ')}`);
   console.log('  (functions/, emulator-data/, scripts and docs are NOT included)\n');
 }

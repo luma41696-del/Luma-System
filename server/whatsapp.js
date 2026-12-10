@@ -1,11 +1,11 @@
 /**
  * The public WhatsApp webhook.
  *
- * Its own Netlify function rather than a route on the callable adapter: Meta
- * verifies the endpoint with a GET, and that adapter answers everything but
- * POST with 405. It also speaks the callable protocol, which Meta does not.
+ * Not a route on the callable adapter: Meta verifies the endpoint with a GET,
+ * and that adapter answers everything but POST with 405. It also speaks the
+ * callable protocol, which Meta does not.
  *
- * Endpoint: /.netlify/functions/whatsapp
+ * Endpoint: /system/api/whatsapp  (served by api/system.js)
  *   GET   — the one-time verification handshake
  *   POST  — inbound messages, signature-checked before anything is parsed
  */
@@ -14,8 +14,8 @@
 
 const {
   verifySignature, handleVerification, extractMessages
-} = require('../../functions/whatsapp/webhook');
-const { storeIncoming } = require('../../functions/whatsapp/store');
+} = require('../functions/whatsapp/webhook');
+const { storeIncoming } = require('../functions/whatsapp/store');
 
 const text = (statusCode, body) => ({
   statusCode,
@@ -23,20 +23,20 @@ const text = (statusCode, body) => ({
   body
 });
 
-exports.handler = async (event) => {
-  if (event.httpMethod === 'GET') {
-    const { status, body } = handleVerification(event.queryStringParameters || {});
+/**
+ * @param {{ method: string, query: object, headers: object, raw: Buffer }} event
+ *   `raw` must be exactly the bytes Meta sent — re-serialising parsed JSON
+ *   changes key order and whitespace, and the signature would never match.
+ */
+exports.handle = async (event) => {
+  if (event.method === 'GET') {
+    const { status, body } = handleVerification(event.query || {});
     return text(status, body);
   }
 
-  if (event.httpMethod !== 'POST') return text(405, 'Method not allowed.');
+  if (event.method !== 'POST') return text(405, 'Method not allowed.');
 
-  // Exactly the bytes Meta signed. Re-serialising parsed JSON would change
-  // key order and whitespace, and the signature would never match.
-  const raw = event.isBase64Encoded
-    ? Buffer.from(event.body || '', 'base64')
-    : Buffer.from(event.body || '', 'utf8');
-
+  const raw = event.raw || Buffer.alloc(0);
   const headers = {};
   for (const [k, v] of Object.entries(event.headers || {})) headers[k.toLowerCase()] = v;
 

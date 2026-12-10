@@ -1,12 +1,13 @@
 /**
- * Self-test for the Netlify adapter.
+ * Self-test for the HTTP adapter (server/callable.js) and the Vercel entry
+ * point that serves it (api/system.js).
  *
  * Proves the Express shim really drives the firebase-functions onCall handlers:
  * that the registry is built, that unauthenticated calls are rejected by the
  * handler's own token check (not by us), and that a valid token reaches the
  * business logic.
  *
- *   node netlify/functions/_selftest.js
+ *   node server/selftest.js
  *
  * Point it at the emulators for a live check:
  *   FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099
@@ -14,7 +15,8 @@
 
 'use strict';
 
-const api = require('./api');
+const api = require('./callable');
+const vercel = require('../api/system');
 
 let pass = 0, fail = 0;
 const t = (name, ok, extra = '') => {
@@ -23,13 +25,12 @@ const t = (name, ok, extra = '') => {
 };
 
 function call(name, { token, data = {}, method = 'POST' } = {}) {
-  return api.handler({
-    httpMethod: method,
-    path: `/.netlify/functions/api/${name}`,
+  return api.handle({
+    method,
+    path: `/system/api/${name}`,
     headers: token ? { Authorization: `Bearer ${token}`, 'content-type': 'application/json' }
                    : { 'content-type': 'application/json' },
-    body: JSON.stringify({ data }),
-    queryStringParameters: {}
+    body: JSON.stringify({ data })
   });
 }
 
@@ -50,9 +51,21 @@ function call(name, { token, data = {}, method = 'POST' } = {}) {
   const wrongMethod = await call('resolveUsername', { method: 'GET' });
   t('GET -> 405', wrongMethod.statusCode === 405);
 
-  const preflight = await api.handler({ httpMethod: 'OPTIONS', path: '/x', headers: {} });
+  const preflight = await api.handle({ method: 'OPTIONS', path: '/x', headers: {} });
   t('OPTIONS -> 204 with CORS', preflight.statusCode === 204 &&
     !!preflight.headers['Access-Control-Allow-Origin']);
+
+  console.log('\n--- vercel entry (Web Request -> Response) ---');
+  const viaRewrite = await vercel.POST(new Request('https://x.test/system/api/doesNotExist?fn=doesNotExist', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"data":{}}'
+  }));
+  t('rewritten ?fn= reaches the adapter (404 for unknown)', viaRewrite.status === 404);
+  const vPreflight = await vercel.OPTIONS(new Request('https://x.test/system/api/x', { method: 'OPTIONS' }));
+  t('OPTIONS via entry -> 204', vPreflight.status === 204);
+  const unsigned = await vercel.POST(new Request('https://x.test/system/api/whatsapp?fn=whatsapp', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}'
+  }));
+  t('unsigned WhatsApp delivery is refused', unsigned.status === 401);
 
   console.log('\n--- auth enforcement (handled by firebase-functions itself) ---');
   const noToken = await call('createEmployee', { data: { displayName: 'x' } });

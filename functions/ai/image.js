@@ -31,7 +31,7 @@ const { providerError } = require('./errors');
 const opts = { region: REGION, cors: true, secrets: AI_SECRETS };
 
 /**
- * Netlify kills the handler at 26s (netlify.toml [functions.api]). Aborting at
+ * The hosting function is kept well inside its time limit (vercel.json). Aborting at
  * 25 leaves just enough to write the audit entry and return a real error
  * instead of the platform's opaque one.
  */
@@ -41,7 +41,7 @@ const TIMEOUT_MS = Number(process.env.AI_IMAGE_TIMEOUT_MS) || 25_000;
  * Who draws, fastest first.
  *
  * This is not a quality ranking — it is a deadline. OpenAI's image model
- * routinely takes longer than the 26s the platform allows, so asking it first
+ * routinely takes longer than the budget this call is given, so asking it first
  * means the request is killed before any picture exists. Gemini's flash image
  * model finishes inside the window, so it leads. Which one actually drew is
  * reported back, and AI_IMAGE_PROVIDER pins a specific one.
@@ -49,7 +49,7 @@ const TIMEOUT_MS = Number(process.env.AI_IMAGE_TIMEOUT_MS) || 25_000;
 const BY_SPEED = ['gemini', 'openai'];
 
 /**
- * gpt-image-1 spends most of its time on fidelity. Inside a 26s ceiling a
+ * gpt-image-1 spends most of its time on fidelity. Inside a ~25s budget a
  * lower setting is the difference between a picture and a timeout, so that is
  * the default — raise it only if the platform budget grows.
  */

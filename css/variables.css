@@ -1,6 +1,7 @@
 /* =============================================================================
    Luma Agency — Design tokens
-   Dark theme is the default; [data-theme="light"] overrides it on <html>.
+   The light theme ("لوما") is the default and is set on <html> by the page;
+   :root carries the dark palette that the other themes build on.
    ============================================================================= */
 
 /* ------------------------------------------------------------------ fonts */
@@ -170,6 +171,24 @@
   --border-soft: rgba(216, 222, 232, 0.10);
   --border-strong: #34506e;
 
+  /* The pressable surface: the brand in the dark themes, near-black in the
+     light one (see [data-theme="light"]). */
+  --ink: var(--brand);
+  --ink-hover: var(--brand-hover);
+  --text-on-ink: var(--text-on-brand);
+
+  /* The accent fill and the page around the app frame. The dark themes take
+     their own brand colour for the first and their app colour for the second;
+     the light theme sets both. */
+  --lime: var(--brand);
+  --lime-strong: var(--brand-hover);
+  --lime-soft: var(--brand-soft);
+  --lime-ink: var(--text-on-brand);
+  --frame: var(--bg-app);
+  /* The two series of a paired bar chart: what got done, and what came in. */
+  --chart-done: var(--brand);
+  --chart-new: var(--text-muted);
+
   /* ------------------------------------------------------------ shape */
   --radius-xs: 8px;
   --radius-sm: 10px;
@@ -257,34 +276,79 @@
 }
 
 /* ------------------------------------------------------------ light theme */
+/* The default look ("لوما"). The app sits in one white frame on a pale grey
+   page; inside it, cards are a whisper of grey with generous corners. Near-
+   black is for anything you press and for text links; lime is the one accent
+   — the active place, the headline number, the bar that matters. No borders
+   or shadows to speak of: the frame and the grey do the separating.
+
+   `--brand` is near-black here, not lime: it is used for text and icons all
+   over the app, and lime text on white cannot be read. Lime is its own token
+   (`--lime`) and is only ever a fill under dark text. */
 [data-theme="light"] {
-  --bg-app: #EEF1F6;
-  --bg-canvas: #F4F6FA;
-  --bg-surface: #FFFFFF;
-  --bg-surface-2: #F7F9FC;
+  --lime: #CDF060;
+  --lime-strong: #B7DF3B;
+  --lime-soft: rgba(205, 240, 96, 0.40);
+  --lime-ink: #1C1C1C;
+  --chart-done: #1C1C1C;
+  --chart-new: #CDF060;
+
+  --brand: #1C1C1C;
+  --brand-hover: #000000;
+  --brand-light: #3A3A3A;
+  --brand-soft: rgba(205, 240, 96, 0.42);
+  --brand-glow: rgba(183, 223, 59, 0.40);
+  --brand-gradient: linear-gradient(160deg, #2C2C2C 0%, #1C1C1C 60%, #111111 100%);
+  --brand-gradient-hover: linear-gradient(160deg, #222 0%, #111 60%, #000 100%);
+  --brand-gradient-x: linear-gradient(to right, #DDF68A, #CDF060 60%, #B7DF3B);
+  --text-on-brand: #FFFFFF;
+
+  --ink: #1C1C1C;
+  --ink-hover: #000000;
+  --text-on-ink: #FFFFFF;
+
+  /* The page around the frame, the frame itself, and the cards in it. */
+  --frame: #E6E6E4;
+  --bg-app: #FFFFFF;
+  --bg-canvas: #F7F7F6;
+  --bg-surface: #F4F4F3;
+  --bg-surface-2: #FFFFFF;
   --bg-elevated: #FFFFFF;
-  --bg-inset: rgba(7, 26, 47, 0.035);
-  --bg-hover: rgba(7, 26, 47, 0.05);
-  --bg-active: rgba(64, 112, 200, 0.20);
-  --bg-overlay: rgba(23, 27, 34, 0.45);
+  --bg-inset: #ECECEA;
+  --bg-hover: rgba(20, 20, 20, 0.045);
+  --bg-active: rgba(20, 20, 20, 0.07);
+  --bg-overlay: rgba(20, 20, 20, 0.38);
 
-  --text-primary: var(--soft-black);
-  --text-secondary: #41505F;
-  --text-muted: var(--gray);
-  --text-inverse: var(--white);
+  --text-primary: #171717;
+  --text-secondary: #4A4A48;
+  --text-muted: #8E8E8A;
+  --text-inverse: #FFFFFF;
 
-  --border: #E1E7F0;
-  --border-soft: rgba(7, 26, 47, 0.08);
-  --border-strong: #C9D3E0;
+  --border: #E4E4E1;
+  --border-soft: rgba(20, 20, 20, 0.07);
+  --border-strong: #D2D2CE;
 
-  --shadow-xs: 0 1px 2px rgba(16, 41, 67, 0.06);
-  --shadow-sm: 0 2px 10px rgba(16, 41, 67, 0.07);
-  --shadow-md: 0 10px 28px rgba(16, 41, 67, 0.10);
-  --shadow-lg: 0 20px 48px rgba(16, 41, 67, 0.14);
+  --radius-xs: 10px;
+  --radius-sm: 12px;
+  --radius-md: 16px;
+  --radius-lg: 22px;
+  --radius-xl: 28px;
+
+  --shadow-xs: none;
+  --shadow-sm: 0 2px 8px rgba(20, 20, 20, 0.05);
+  --shadow-md: 0 12px 30px rgba(20, 20, 20, 0.08);
+  --shadow-lg: 0 24px 54px rgba(20, 20, 20, 0.12);
+  --shadow-focus: 0 0 0 3px rgba(183, 223, 59, 0.55);
+
+  --info: #3B82F6;
+  --purple: #8B5CF6;
+  --warning: #E9A23B;
+  --accent-1: #1C1C1C;
+  --accent-6: #E9A23B;
 
   --glass-surface-rgb: 255, 255, 255;
   --glass-elevated-rgb: 255, 255, 255;
-  --glass-overlay-rgb: 23, 27, 34;
+  --glass-overlay-rgb: 20, 20, 20;
   /* A light UI needs far less veiling to separate a dialog from the page. */
   --glass-dim-scale: 0.62;
 

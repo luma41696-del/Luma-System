@@ -405,7 +405,15 @@ function notificationsTab(host) {
       const { getMessaging, getToken } =
         await import('https://www.gstatic.com/firebasejs/12.17.0/firebase-messaging.js');
       const { app } = await import('./firebase-config.js');
-      const token = await getToken(getMessaging(app), { vapidKey: FCM_VAPID_KEY });
+      // Registered here, relative to this page, rather than left to the SDK:
+      // its default looks for the worker at the server root, and the system is
+      // served from /system/.
+      const registration = await navigator.serviceWorker.register('firebase-messaging-sw.js', {
+        scope: 'firebase-cloud-messaging-push-scope'
+      });
+      const token = await getToken(getMessaging(app), {
+        vapidKey: FCM_VAPID_KEY, serviceWorkerRegistration: registration
+      });
       await callFn('registerPushToken', { token });
       toastSuccess('تم تسجيل الجهاز لاستقبال الإشعارات.');
     } catch (err) {
@@ -969,7 +977,7 @@ async function aiTab(host) {
               <span class="kv__v ltr fs-xs">${esc(p.envKey)}</span>
             </div>`).join('')}
           <p class="fs-xs text-muted mt-2">
-            لإضافة مفتاح: أضف المتغيّر في Netlify ثم أعد النشر — سيظهر المزوّد جاهزاً هنا.
+            لإضافة مفتاح: أضف المتغيّر في إعدادات Vercel ‏(Environment Variables) ثم أعد النشر — سيظهر المزوّد جاهزاً هنا.
           </p>
         </div>
       </div>`;

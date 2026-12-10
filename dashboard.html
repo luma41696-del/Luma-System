@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="ar" dir="rtl" data-theme="dark" data-glass="on">
+<html lang="ar" dir="rtl" data-theme="light" data-glass="off" data-sidebar="collapsed">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#141B34">
+  <meta name="theme-color" content="#E6E6E4">
   <meta name="robots" content="noindex, nofollow">
   <title>لوحة التحكم · نظام إدارة لوما</title>
 
@@ -25,34 +25,38 @@
   <link rel="stylesheet" href="css/rtl.css">
   <link rel="stylesheet" href="css/print.css">
   <link rel="stylesheet" href="css/responsive.css">
-  <!-- Last: its phone layout replaces responsive.css's where both speak. -->
+  <!-- Its phone layout replaces responsive.css's where both speak. -->
   <link rel="stylesheet" href="css/features.css">
+  <!-- Last: the "لوما" design — rail, pill navigation, cards, tables. -->
+  <link rel="stylesheet" href="css/theme.css">
 
   <!-- Restore the saved theme and language before first paint to avoid a flash. -->
   <script>
     try {
-      var t = localStorage.getItem('luma.theme');
-      if (t) document.documentElement.dataset.theme = t;
-      // Glass is on unless it was switched off; the attribute ships as "on"
-      // so the markup and the stylesheet agree before this runs.
-      if (localStorage.getItem('luma.glass') === 'off') {
-        document.documentElement.dataset.glass = 'off';
+      var root = document.documentElement;
+      // The redesign ships as the new default once for everyone: whatever
+      // theme, glass or sidebar width was saved before is set back to it a
+      // single time. Anything chosen after that is kept as usual.
+      if (localStorage.getItem('luma.design') !== '2') {
+        localStorage.setItem('luma.theme', 'light');
+        localStorage.setItem('luma.glass', 'off');
+        localStorage.removeItem('luma.sidebarCollapsed');
+        localStorage.setItem('luma.design', '2');
       }
+      var t = localStorage.getItem('luma.theme');
+      if (t) root.dataset.theme = t;
+      // Glass is off unless it was switched on.
+      if (localStorage.getItem('luma.glass') === 'on') root.dataset.glass = 'on';
       // Its strength dials, applied here too so they never flash at the
       // stylesheet defaults before the app boots.
       var gs = JSON.parse(localStorage.getItem('luma.glassStrength') || '{}');
-      if (gs.panel !== undefined) {
-        document.documentElement.style.setProperty('--glass-panel', gs.panel / 100);
-      }
-      if (gs.backdrop !== undefined) {
-        document.documentElement.style.setProperty('--glass-backdrop', gs.backdrop / 100);
-      }
-      if (localStorage.getItem('luma.sidebarCollapsed') === '1') {
-        document.documentElement.dataset.sidebar = 'collapsed';
-      }
+      if (gs.panel !== undefined) root.style.setProperty('--glass-panel', gs.panel / 100);
+      if (gs.backdrop !== undefined) root.style.setProperty('--glass-backdrop', gs.backdrop / 100);
+      // The menu is a slim icon rail unless it was opened out on purpose.
+      if (localStorage.getItem('luma.sidebarCollapsed') === '0') delete root.dataset.sidebar;
       if (localStorage.getItem('luma.lang') === 'en') {
-        document.documentElement.lang = 'en';
-        document.documentElement.dir = 'ltr';
+        root.lang = 'en';
+        root.dir = 'ltr';
       }
     } catch (e) {}
   </script>
@@ -85,13 +89,13 @@
 
     <!-- ============================== SIDEBAR ============================== -->
     <aside class="sidebar" id="sidebar" aria-label="القائمة الرئيسية">
-      <div class="sidebar__brand">
+      <a class="sidebar__brand" href="#/" aria-label="لوما — الرئيسية">
         <span class="logo-mark"></span>
         <div class="sidebar__brand-text">
           <span class="sidebar__brand-name" data-i18n="app.brand">لوما</span>
           <span class="sidebar__brand-sub">LUMA AGENCY</span>
         </div>
-      </div>
+      </a>
 
       <a class="sidebar__profile" href="#/profile" id="sidebar-profile">
         <span class="avatar-wrap" id="sidebar-avatar">
@@ -154,6 +158,9 @@
           <nav class="breadcrumbs" id="breadcrumbs" aria-label="مسار التنقل"></nav>
         </div>
 
+        <!-- The places used every day, as pills; the rail holds everything. -->
+        <nav class="top-nav" id="top-nav" aria-label="الأقسام الرئيسية"></nav>
+
         <div class="global-search">
           <i data-lucide="search" class="global-search__icon"></i>
           <input type="search" id="global-search" placeholder="ابحث عن مهمة، موظف، عميل…"
@@ -174,10 +181,12 @@
 
           <span id="status-pill-host"></span>
 
-          <button class="topbar__icon-btn" id="notif-btn" aria-label="الإشعارات" title="الإشعارات"
+          <!-- Today's date and the bell in one pill; the count is the unread. -->
+          <button class="topbar__date" id="notif-btn" aria-label="الإشعارات" title="الإشعارات"
                   data-i18n-aria-label="topbar.notifications" data-i18n-title="topbar.notifications">
-            <i data-lucide="bell"></i>
-            <span class="dot" id="notif-dot" hidden></span>
+            <span class="topbar__date-bell"><i data-lucide="bell"></i><span class="dot" id="notif-dot" hidden></span></span>
+            <span class="topbar__date-text" id="topbar-date"></span>
+            <span class="topbar__date-count num" id="notif-count" hidden></span>
           </button>
 
           <button class="profile-menu-btn" id="profile-btn" aria-label="حسابي" aria-haspopup="menu"

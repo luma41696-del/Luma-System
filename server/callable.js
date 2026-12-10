@@ -1,5 +1,6 @@
 /**
- * Netlify Functions adapter for the Firebase callables.
+ * HTTP adapter for the Firebase callables, served by the Vercel function in
+ * api/system.js (the platform glue lives there, not here).
  *
  * Cloud Functions require the Blaze plan, so on the free tier the same handlers
  * run here instead. Nothing in functions/ is rewritten: a `firebase-functions`
@@ -12,7 +13,7 @@
  *
  * Protocol (identical to the Firebase callable protocol, so the browser SDK
  * shape is preserved):
- *   POST /.netlify/functions/api/<name>
+ *   POST /system/api/<name>
  *   Authorization: Bearer <firebase id token>
  *   { "data": { ... } }            ->  { "result": { ... } }
  *                                  ->  { "error": { "status": "...", "message": "..." } }
@@ -22,36 +23,36 @@
 
 /*
  * These requires are deliberately static string literals.
- * Netlify bundles functions with esbuild, which can only follow imports it can
- * see at build time — a computed `require(path.join(...))` is invisible to it,
- * so the handlers would be missing at runtime and every call would 500.
+ * Vercel traces a function's files from the imports it can see at build time —
+ * a computed `require(path.join(...))` is invisible to it, so the handlers
+ * would be missing at runtime and every call would 500.
  *
  * Only the callables are pulled in; Firestore triggers and scheduled jobs
  * cannot be served over HTTP.
  */
 const modules = [
-  require('../../functions/auth'),
-  require('../../functions/encryption'),
-  require('../../functions/deletion'),
-  require('../../functions/pdf'),
-  // Static paths only — esbuild bundles what it can see, and a computed
+  require('../functions/auth'),
+  require('../functions/encryption'),
+  require('../functions/deletion'),
+  require('../functions/pdf'),
+  // Static paths only — the bundler follows what it can see, and a computed
   // require() would leave these out of the deployed function.
-  require('../../functions/finance'),
-  require('../../functions/finance/expenses'),
-  require('../../functions/finance/treasury'),
-  require('../../functions/finance/payroll'),
-  require('../../functions/ai'),
-  require('../../functions/ai/task-assistant'),
-  require('../../functions/ai/text-polish'),
-  require('../../functions/ai/social-snapshot'),
-  require('../../functions/ai/manager'),
-  require('../../functions/ai/settings'),
-  require('../../functions/ai/image'),
-  require('../../functions/whatsapp/analyse'),
-  require('../../functions/mobile/pairing'),
+  require('../functions/finance'),
+  require('../functions/finance/expenses'),
+  require('../functions/finance/treasury'),
+  require('../functions/finance/payroll'),
+  require('../functions/ai'),
+  require('../functions/ai/task-assistant'),
+  require('../functions/ai/text-polish'),
+  require('../functions/ai/social-snapshot'),
+  require('../functions/ai/manager'),
+  require('../functions/ai/settings'),
+  require('../functions/ai/image'),
+  require('../functions/whatsapp/analyse'),
+  require('../functions/mobile/pairing'),
   // Firestore triggers cannot be served over HTTP, so this callable does the
   // notification fan-out they would have done.
-  require('../../functions/notifications/dispatch')
+  require('../functions/notifications/dispatch')
 ];
 
 /** name -> onCall handler */
@@ -76,6 +77,10 @@ const ALLOWED = new Set(Object.keys(registry));
 function makeReq(event, bodyText) {
   const headers = {};
   for (const [k, v] of Object.entries(event.headers || {})) headers[k.toLowerCase()] = v;
+  // The first hop is the caller; anything after it was added by a proxy (the
+  // main site forwards /system to this deployment).
+  const clientIp = headers['x-real-ip'] ||
+    String(headers['x-forwarded-for'] || '').split(',')[0].trim() || null;
 
   let body = {};
   if (bodyText) {
@@ -85,7 +90,7 @@ function makeReq(event, bodyText) {
   const get = (name) => headers[String(name).toLowerCase()];
 
   return {
-    method: event.httpMethod || 'POST',
+    method: event.method || 'POST',
     url: event.path || '/',
     originalUrl: event.path || '/',
     headers,
@@ -95,8 +100,8 @@ function makeReq(event, bodyText) {
     header: get,
     get,
     // The client IP ends up in the audit log; only ever taken from the edge.
-    ip: headers['x-nf-client-connection-ip'] || headers['x-forwarded-for'] || null,
-    connection: { remoteAddress: headers['x-nf-client-connection-ip'] || null }
+    ip: clientIp,
+    connection: { remoteAddress: clientIp }
   };
 }
 
@@ -170,15 +175,22 @@ function fail(statusCode, status, message) {
   };
 }
 
-exports.handler = async (event) => {
-  if (event.httpMethod === 'OPTIONS') {
+/**
+ * Answer one request.
+ *
+ * `event` is deliberately plain so any host can build it:
+ *   { method, path, name, headers, body }
+ * where `body` is the raw request text and `name` the callable, when the host
+ * has already pulled it out of a query string (otherwise the last path
+ * segment is used: /system/api/<name>).
+ */
+exports.handle = async (event) => {
+  if (event.method === 'OPTIONS') {
     return { statusCode: 204, headers: CORS, body: '' };
   }
 
-  // /.netlify/functions/api/<name>  — or  ?fn=<name>
   const segments = String(event.path || '').split('/').filter(Boolean);
-  const name = (event.queryStringParameters && event.queryStringParameters.fn) ||
-    segments[segments.length - 1];
+  const name = event.name || segments[segments.length - 1];
 
   // Diagnostics endpoint — reachable with a plain GET from a browser.
   if (name === '__health') {
@@ -190,7 +202,7 @@ exports.handler = async (event) => {
     };
   }
 
-  if (event.httpMethod !== 'POST') {
+  if (event.method !== 'POST') {
     return fail(405, 'INVALID_ARGUMENT', 'يجب استخدام POST.');
   }
 
@@ -203,9 +215,7 @@ exports.handler = async (event) => {
     return fail(500, 'INTERNAL', 'الخادم غير مهيأ. راجع إعدادات البيئة.');
   }
 
-  const bodyText = event.isBase64Encoded
-    ? Buffer.from(event.body || '', 'base64').toString('utf8')
-    : (event.body || '');
+  const bodyText = event.body || '';
 
   try {
     const result = await new Promise((resolve, reject) => {
@@ -235,7 +245,7 @@ exports.handler = async (event) => {
     let hint = 'حدث خطأ في الخادم.';
 
     if (/Cannot find module/i.test(text)) {
-      hint = 'ملفات الخادم غير مكتملة في النشر. تحقق من included_files في netlify.toml.';
+      hint = 'ملفات الخادم غير مكتملة في النشر. تحقق من includeFiles في vercel.json.';
     } else if (/NOT_FOUND|database \(default\) does not exist|5 NOT_FOUND/i.test(text)) {
       hint = 'قاعدة بيانات Firestore غير مُنشأة في مشروع Firebase. أنشئها من الـ Console ثم أعد المحاولة.';
     } else if (/PERMISSION_DENIED|permission_denied|IAM/i.test(text)) {
@@ -263,7 +273,7 @@ exports.health = async () => {
     firestore: 'unknown'
   };
   try {
-    const { db } = require('../../functions/lib/admin');
+    const { db } = require('../functions/lib/admin');
     await db.collection('_health').limit(1).get();
     report.firestore = 'ok';
   } catch (err) {
@@ -274,3 +284,4 @@ exports.health = async () => {
 
 /** Exposed for the self-test. */
 exports._registry = registry;
+exports.CORS = CORS;

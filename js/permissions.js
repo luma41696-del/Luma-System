@@ -13,15 +13,46 @@
 /* ----------------------------------------------------------------- roles */
 
 export const JOB_ROLES = {
-  graphic_designer: { ar: 'مصمم جرافيك', en: 'Graphic Designer', color: 'var(--accent-1)' },
-  it:               { ar: 'دعم تقني',    en: 'IT',               color: 'var(--accent-2)' },
-  account_manager:  { ar: 'مدير حسابات', en: 'Account Manager',  color: 'var(--accent-3)' },
-  photographer:     { ar: 'مصور',        en: 'Photographer',     color: 'var(--accent-4)' },
-  video_editor:     { ar: 'مونتير',      en: 'Video Editor',     color: 'var(--accent-5)' },
-  programmer:       { ar: 'مبرمج',       en: 'Programmer',       color: 'var(--accent-6)' },
-  sales:            { ar: 'مبيعات',      en: 'Sales',            color: 'var(--info)' },
-  accountant:       { ar: 'محاسب',       en: 'Accountant',       color: 'var(--success)' }
+  graphic_designer: { ar: 'مصمم جرافيك',     en: 'Graphic Designer', color: '#EF4444', icon: 'palette' },
+  account_manager:  { ar: 'أكاونت مانيجر',   en: 'Account Manager',  color: '#22C55E', icon: 'users-round', lead: true },
+  wordpress:        { ar: 'مطوّر ورد بريس',  en: 'WordPress',        color: '#2563EB', icon: 'globe' },
+  video_editor:     { ar: 'مونتير',          en: 'Video Editor',     color: '#8B5CF6', icon: 'clapperboard' },
+  accountant:       { ar: 'محاسب',           en: 'Accountant',       color: '#0EA5E9', icon: 'calculator' },
+  management:       { ar: 'إدارة',           en: 'Management',       color: '#111827', icon: 'building-2' },
+  photographer:     { ar: 'مصور فوتوغرافي',  en: 'Photographer',     color: '#EAB308', icon: 'camera' },
+  programmer:       { ar: 'مبرمج',           en: 'Programmer',       color: '#3B82F6', icon: 'code-2' },
+
+  // No longer offered for new staff, but kept so the people who already carry
+  // them still read correctly everywhere until their title is changed.
+  it:               { ar: 'دعم تقني',        en: 'IT',               color: '#64748B', icon: 'cpu',       legacy: true },
+  sales:            { ar: 'مبيعات',          en: 'Sales',            color: '#06B6D4', icon: 'handshake', legacy: true }
 };
+
+/** The titles offered when hiring, in the agency's own order. */
+export const CURRENT_JOB_ROLES = Object.keys(JOB_ROLES).filter((key) => !JOB_ROLES[key].legacy);
+
+/**
+ * The titles a picker should show: the current ones, plus any retired title
+ * the person still holds (so saving their profile never drops it silently).
+ */
+export function jobRoleChoices(held = []) {
+  return [...CURRENT_JOB_ROLES, ...held.filter((key) => JOB_ROLES[key]?.legacy)];
+}
+
+/**
+ * The account manager leads the team: they hand out the work, set its order
+ * and keep an eye on everyone's load. Picking the title proposes the matching
+ * permission set (it can still be changed before saving).
+ */
+export const ROLE_PRESET = {
+  account_manager: 'account_manager',
+  accountant: 'accountant'
+};
+
+/** Does this person lead the team (account manager)? Display only. */
+export function isTeamLead(user = {}) {
+  return (user.roles || []).some((role) => JOB_ROLES[role]?.lead);
+}
 
 /**
  * The agency's departments. Work is handed to a department, not to a person:
@@ -38,7 +69,7 @@ export const DEPARTMENT_META = {
   editing:     { ar: 'قسم المونتاج',   short: 'المونتاج',       color: '#8B5CF6', icon: 'clapperboard' },
   photography: { ar: 'قسم التصوير',    short: 'التصوير',        color: '#EAB308', icon: 'camera' },
   accounts:    { ar: 'إدارة الحسابات', short: 'إدارة الحسابات', color: '#22C55E', icon: 'at-sign' },
-  it:          { ar: 'قسم IT',         short: 'IT',             color: '#3B82F6', icon: 'cpu' },
+  it:          { ar: 'قسم البرمجة',    short: 'البرمجة',        color: '#3B82F6', icon: 'code-2' },
   sales:       { ar: 'المبيعات',       short: 'المبيعات',       color: '#06B6D4', icon: 'handshake' },
   admin:       { ar: 'الإدارة',        short: 'الإدارة',        color: '#94A3B8', icon: 'building-2' }
 };
@@ -64,10 +95,12 @@ const ROLE_DEPARTMENT = {
   video_editor: 'editing',
   photographer: 'photography',
   account_manager: 'accounts',
-  it: 'it',
+  wordpress: 'it',
   programmer: 'it',
+  it: 'it',
   sales: 'sales',
-  accountant: 'admin'
+  accountant: 'admin',
+  management: 'admin'
 };
 
 /**
@@ -201,7 +234,7 @@ export const PERMISSION_PRESETS = {
     perms: ALL_PERMISSION_NAMES
   },
   account_manager: {
-    ar: 'مدير حسابات',
+    ar: 'أكاونت مانيجر — مسؤول الفريق',
     role: 'manager',
     perms: [
       'dashboard.viewCompany', 'dashboard.viewTeam',

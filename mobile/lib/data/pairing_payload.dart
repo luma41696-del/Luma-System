@@ -1,7 +1,7 @@
 /// What a pairing QR contains, and the rules for believing it.
 ///
 /// The app ships without a server address: this deployment could be on
-/// Netlify, on Firebase Hosting, or on a laptop on the office network, so the
+/// Vercel, on Firebase Hosting, or on a laptop on the office network, so the
 /// browser puts its own address into the code it draws.
 ///
 ///   luma-pair:1:<32 hex characters>:<https://host/api>

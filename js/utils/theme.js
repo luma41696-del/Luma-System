@@ -1,5 +1,6 @@
 /**
- * App theme: dark (default) plus a family of light and dark palettes —
+ * App theme: light — the "لوما" design, the default — plus a family of light
+ * and dark palettes —
  * light, classic, space, ship, forest, mocha, dawn, a monochrome one and a
  * terminal-green pair.
  *
@@ -10,7 +11,7 @@
  */
 
 export const THEMES = [
-  'dark', 'light', 'mono', 'mono-dark', 'classic', 'space', 'ship',
+  'light', 'dark', 'mono', 'mono-dark', 'classic', 'space', 'ship',
   'forest', 'mocha', 'dawn', 'hacker', 'hacker-light'
 ];
 
@@ -46,9 +47,9 @@ export function getTheme() {
   // stylesheet no longer has a rule for it, so the page renders as the default
   // while the attribute still claims otherwise — which would make the picker
   // disagree with the screen. Put both back on the default.
-  document.documentElement.dataset.theme = 'dark';
+  document.documentElement.dataset.theme = 'light';
   try { localStorage.removeItem('luma.theme'); } catch { /* private browsing */ }
-  return 'dark';
+  return 'light';
 }
 
 /**
@@ -96,11 +97,12 @@ export function cycleTheme() {
 /**
  * Frosted surfaces are a setting rather than part of a theme, because the
  * cost is the user's to accept: `backdrop-filter` re-blurs on every scroll
- * and repaint, which a low-powered machine feels. On by default — it is what
- * the themes were designed against — and switched off in one place.
+ * and repaint, which a low-powered machine feels. Off by default — the "لوما"
+ * design is solid white cards — and switched on in one place for the themes
+ * that were drawn with it.
  */
 export function glassEnabled() {
-  return document.documentElement.dataset.glass !== 'off';
+  return document.documentElement.dataset.glass === 'on';
 }
 
 export function setGlass(on) {

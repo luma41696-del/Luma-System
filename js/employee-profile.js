@@ -9,7 +9,7 @@
 
 import { session } from './auth.js';
 import {
-  can, isAdmin, JOB_ROLES, DEPARTMENTS, DEPARTMENT_META, PERMISSIONS, PERMISSION_GROUPS,
+  can, isAdmin, JOB_ROLES, jobRoleChoices, DEPARTMENTS, DEPARTMENT_META, PERMISSIONS, PERMISSION_GROUPS,
   departmentsOf, departmentsLabel, departmentBadge,
   PERMISSION_PRESETS, rolesLabel, ROLE_LABELS, permsToCodes
 } from './permissions.js';
@@ -749,9 +749,10 @@ function renderAccount(host, profile) {
           <div class="field">
             <label class="field__label">المسميات الوظيفية</label>
             <div class="chip-select" id="a-roles">
-              ${Object.entries(JOB_ROLES).map(([k, v]) => `
+              ${jobRoleChoices([...selectedRoles]).map((k) => `
                 <button type="button" class="chip-toggle${selectedRoles.has(k) ? ' is-on' : ''}"
-                        data-role="${attr(k)}">${esc(v.ar)}</button>`).join('')}
+                        data-role="${attr(k)}" style="--chip:${JOB_ROLES[k].color}">
+                  <i data-lucide="${attr(JOB_ROLES[k].icon)}"></i> ${esc(JOB_ROLES[k].ar)}</button>`).join('')}
             </div>
           </div>
           <div class="field">

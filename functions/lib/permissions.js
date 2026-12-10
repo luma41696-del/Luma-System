@@ -57,9 +57,12 @@ const CODE_TO_PERMISSION = Object.fromEntries(
 
 const ACCOUNT_ROLES = ['admin', 'manager', 'employee'];
 
+// The current titles first; 'it' and 'sales' are retired but still accepted
+// so profiles that carry them keep validating.
 const JOB_ROLES = [
-  'graphic_designer', 'it', 'account_manager',
-  'photographer', 'video_editor', 'programmer', 'sales', 'accountant'
+  'graphic_designer', 'account_manager', 'wordpress', 'video_editor',
+  'accountant', 'management', 'photographer', 'programmer',
+  'it', 'sales'
 ];
 
 // The current departments first; the three older names are still accepted so

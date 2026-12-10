@@ -20,7 +20,7 @@ const { getMessaging } = require('firebase-admin/messaging');
  * Credentials.
  *
  * On Cloud Functions the runtime supplies them and `initializeApp()` needs no
- * arguments. Anywhere else — Netlify Functions, a container, a script — the
+ * arguments. Anywhere else — a Vercel Function, a container, a script — the
  * service-account JSON is passed in through FIREBASE_SERVICE_ACCOUNT so the
  * same code runs unchanged.
  */

@@ -10,6 +10,9 @@
 
 const { db, messaging, FieldValue } = require('../lib/admin');
 
+/** Where the web app is served, ending in a slash. */
+const APP_URL = (process.env.LUMA_PUBLIC_URL || 'https://luma-jo.com/system/').replace(/\/?$/, '/');
+
 /* -------------------------------------------------------------- delivery */
 
 /**
@@ -66,8 +69,10 @@ async function deliver(userIds, payload) {
         tokens: [...new Set(tokens)].slice(0, 400),
         notification: { title: payload.title, body: payload.body || '' },
         webpush: {
-          fcmOptions: { link: payload.link ? `/dashboard.html${payload.link}` : '/dashboard.html' },
-          notification: { icon: '/assets/logo/luma-mark-yellow.png', dir: 'rtl', lang: 'ar' }
+          // Push links must be absolute HTTPS addresses. The system lives at
+          // luma-jo.com/system/; LUMA_PUBLIC_URL overrides it for another host.
+          fcmOptions: { link: `${APP_URL}dashboard.html${payload.link || ''}` },
+          notification: { icon: `${APP_URL}assets/logo/luma-mark-yellow.png`, dir: 'rtl', lang: 'ar' }
         }
       });
       // Drop tokens the service rejected so the list does not grow stale.

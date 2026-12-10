@@ -18,7 +18,7 @@
  *     answer we actually want back.
  *
  * Raw fetch rather than the SDK, matching the OpenAI driver beside it: these
- * functions are bundled by esbuild for Netlify's free tier, and Node 20's
+ * functions are bundled for a serverless host on the free tier, and Node 20's
  * global fetch keeps the bundle to the code that is actually ours.
  */
 
@@ -28,7 +28,7 @@ const API_VERSION = '2023-06-01';
 /** Hard ceiling on tool round-trips for a single question. */
 const MAX_TOOL_ROUNDS = 5;
 
-/** Matches the OpenAI driver: Netlify kills the handler at 26s. */
+/** Matches the OpenAI driver: kept well inside the hosting function's time limit. */
 const REQUEST_TIMEOUT_MS = Number(process.env.AI_TIMEOUT_MS) || 20_000;
 
 /**

@@ -18,10 +18,12 @@ const cache = new Map();
  * Where the privileged backend lives.
  *
  * Cloud Functions need the Blaze plan, so the same handlers can instead be
- * served by Netlify Functions on the free tier. Set the base URL and every
+ * served by a Vercel Function (api/system.js). Set the base URL and every
  * `callFn` goes there over the identical callable protocol:
  *
- *   <script>window.__LUMA_API_BASE__ = "/.netlify/functions/api";</script>
+ *   <script>window.__LUMA_API_BASE__ = "/system/api";</script>
+ *
+ * build.js writes that line into the page on every Vercel build.
  *
  * Leave it unset to use Firebase Cloud Functions.
  */
@@ -79,7 +81,7 @@ export async function callFn(name, payload = {}) {
  * Tell the server that something worth a notification just happened.
  *
  * Firestore triggers would notice this by themselves, but they need the Blaze
- * plan and this deployment serves its callables from Netlify, which only
+ * plan and this deployment serves its callables from Vercel, which only
  * answers HTTP. So the client reports the event and the server decides who
  * hears about it and what it says — see functions/notifications/dispatch.js.
  *

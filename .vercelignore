@@ -1,0 +1,21 @@
+# Only what the build and the function need is uploaded. Git deployments only
+# ever see committed files; this also covers `vercel deploy` from a laptop,
+# where the working tree holds things that must never leave it.
+functions/node_modules
+emulator-data
+saraya-id-badges
+mobile
+desktop
+paytin
+output
+programming
+dist
+.env
+.env.*
+!.env.example
+**/.secret.local
+**/service-account*.json
+**/serviceAccountKey*.json
+**/*firebase-adminsdk*.json
+wed-luma.json
+*.log
