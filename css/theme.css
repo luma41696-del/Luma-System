@@ -249,12 +249,13 @@
 /* Its colour at rest comes from layout.css, which also gives the textured
    themes the same backdrop as the page under it. */
 [data-theme] .topbar {
+  /* At rest the bar is the page itself: it takes the surface it sits on, colour
+     and backdrop alike, in every theme and with glass on or off. Scrolling still
+     frosts it through the rule below. */
+  background: inherit;
   padding-inline: 28px;
   gap: 14px;
 }
-/* With glass on, the bar takes the page's white rather than the grey of the
-   frosted cards, so it reads as the top of the same sheet. */
-[data-theme="light"][data-glass="on"] .topbar { background-color: var(--bg-app); }
 [data-theme] .main.is-scrolled .topbar {
   background: color-mix(in srgb, var(--bg-app) 88%, transparent);
   -webkit-backdrop-filter: blur(14px) saturate(1.3);
