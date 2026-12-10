@@ -349,7 +349,9 @@
   --accent-1: #1C1C1C;
   --accent-6: #E9A23B;
 
-  --glass-surface-rgb: 255, 255, 255;
+  /* Frosted cards take the grey surface, not white: on the white page white
+     glass disappears and the cards with it. Popovers stay white. */
+  --glass-surface-rgb: 244, 244, 243;
   --glass-elevated-rgb: 255, 255, 255;
   --glass-overlay-rgb: 20, 20, 20;
   /* A light UI needs far less veiling to separate a dialog from the page. */

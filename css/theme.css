@@ -223,6 +223,9 @@
   border-color: var(--border);
 }
 [data-theme] .icon-btn.is-on { background: var(--lime); color: var(--lime-ink); border-color: transparent; }
+/* On the collapsed rail the footer buttons are plain circles, and the one that
+   is on takes the accent back over that base rule. */
+[data-theme] .app-shell.is-collapsed .icon-btn.is-on { background: var(--lime); color: var(--lime-ink); border-color: transparent; }
 
 /* Tablet: the sidebar is icon-only until opened, so draw it as the rail. */
 @media (min-width: 641px) and (max-width: 900px) {
