@@ -715,9 +715,13 @@ export function buildTerminationSheet({ employeeName = '', date = new Date(), ef
   );
 }
 
-/** The company's certificate that a trainee completed a training programme. */
+/**
+ * The company's certificate that a trainee completed a training programme.
+ * `supervisorName`, when given, signs beside the general manager.
+ */
 export function buildTrainingCertificateSheet({
-  traineeName = '', field = '', from = '', to = '', hours = '', topics = [], date = new Date()
+  traineeName = '', field = '', from = '', to = '', hours = '', topics = [], date = new Date(),
+  supervisorName = ''
 } = {}) {
   return sheet(
     sheetHeader({ title: 'شهادة إتمام تدريب', date: date || new Date(), blankDate: !date, dateLabel: 'التاريخ' }),
@@ -739,8 +743,11 @@ export function buildTrainingCertificateSheet({
         والأداء المهني، مع تمنياتنا بدوام التوفيق والنجاح في المسيرة المهنية.
       </p>
 
-      <div style="width:44%">
-        ${signatures([{ role: 'المدير العام', name: company.representativeName }])}
+      <div style="width:${supervisorName ? '100%' : '44%'}">
+        ${signatures([
+          ...(supervisorName ? [{ role: 'المشرف على التدريب', name: supervisorName }] : []),
+          { role: 'المدير العام', name: company.representativeName }
+        ])}
       </div>
     `,
     sheetFooter()

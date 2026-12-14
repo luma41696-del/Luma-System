@@ -269,6 +269,8 @@ exports.health = async () => {
   const report = {
     serviceAccount: !!process.env.FIREBASE_SERVICE_ACCOUNT,
     vaultKey: !!process.env.VAULT_ENCRYPTION_KEY,
+    // Notification and password-reset email (Resend): both variables set.
+    email: !!(process.env.RESEND_API_KEY && process.env.RESEND_FROM),
     callables: Object.keys(registry).length,
     firestore: 'unknown'
   };

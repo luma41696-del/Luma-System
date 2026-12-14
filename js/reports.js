@@ -29,9 +29,16 @@ const PRESETS = {
   custom: 'فترة مخصصة'
 };
 
-export async function render(container) {
+export async function render(container, ctx = {}) {
   const canCompany = can(session.claims, 'dashboard.viewCompany') || can(session.claims, 'tasks.editAll');
   const canExport = can(session.claims, 'reports.export');
+  // The clients report reads every client and every task of the month.
+  const canClients = canCompany && can(session.claims, 'clients.view');
+
+  if (ctx.query?.tab === 'clients' && canClients) {
+    const { renderClientsReport } = await import('./reports-clients.js');
+    return renderClientsReport(container, { tabs: reportTabs('clients', canClients) });
+  }
 
   let preset = 'month';
   let from = startOfMonth();
@@ -56,6 +63,7 @@ export async function render(container) {
             <button class="btn btn--primary" id="r-pdf"><i data-lucide="file-down"></i> تصدير PDF</button>` : ''}
         </div>
       </div>
+      ${reportTabs('team', canClients)}
 
       <div class="filter-bar">
         <span class="filter-bar__label"><i data-lucide="calendar-range"></i> الفترة</span>
@@ -387,6 +395,16 @@ export async function render(container) {
   await run();
 
   return () => destroyAllCharts();
+}
+
+/** أداء الفريق | تقرير العملاء — the second only for those who may read every client. */
+function reportTabs(active, canClients) {
+  if (!canClients) return '';
+  return `
+    <div class="tabs mb-4">
+      <a class="tab${active === 'team' ? ' is-active' : ''}" href="#/reports">أداء الفريق</a>
+      <a class="tab${active === 'clients' ? ' is-active' : ''}" href="#/reports?tab=clients">تقرير العملاء</a>
+    </div>`;
 }
 
 function stat(icon, tone, value, label) {

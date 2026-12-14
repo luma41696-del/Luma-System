@@ -319,17 +319,33 @@ service cloud.firestore {
     function contributorsAppendSelfOnly() {
       return !touches(['contributors']) || (
         request.resource.data.contributors.hasOnly(
-          resource.data.get('contributors', []).concat([uid()])
+          // Themself — or the colleague the task is being finished in the name
+          // of, which completedByHonest() has already vetted.
+          resource.data.get('contributors', []).concat([uid(), request.resource.data.get('completedBy', uid())])
         ) &&
         resource.data.get('contributors', []).hasOnly(request.resource.data.contributors)
       );
     }
 
-    /** `completedBy` names whoever finished the task: a non-manager writes only themself (or clears it on reopening). */
-    function completedBySelfOnly() {
+    /**
+     * `completedBy` names whoever finished the task. A non-manager writes
+     * themself, clears it on reopening, or — "someone in the team did it" —
+     * names a real colleague, in which case the same write must record them
+     * as the one who said so (`completedRecordedBy`).
+     */
+    function completedByHonest() {
       return !touches(['completedBy'])
         || request.resource.data.get('completedBy', null) == null
-        || request.resource.data.completedBy == uid();
+        || request.resource.data.completedBy == uid()
+        || ( request.resource.data.get('completedRecordedBy', null) == uid()
+             && request.resource.data.completedBy is string
+             && exists(/databases/$(database)/documents/users/$(request.resource.data.completedBy)) );
+    }
+    /** `completedRecordedBy` is only ever the writer themself, or cleared. */
+    function completedRecordedBySelf() {
+      return !touches(['completedRecordedBy'])
+        || request.resource.data.get('completedRecordedBy', null) == null
+        || request.resource.data.completedRecordedBy == uid();
     }
 
     match /tasks/{taskId} {
@@ -348,15 +364,16 @@ service cloud.firestore {
            );
 
       // Full edit for managers; assignees may only move their own work forward.
-      // Finishing a department's task records who finished it (themself
-      // only) and, for a publish, how many posts, images and videos went out.
+      // Finishing a department's task records who finished it (themself, or
+      // a named colleague with the recorder kept) and, for a publish or
+      // website job, what went out.
       allow update: if active() && (
         can('te') ||
         ( (isAssignee() || isTaskOwner()) && onlyChanged([
             'status', 'progress', 'checklist', 'timeSpentMs', 'startedAt',
             'completedAt', 'lastStatusAt', 'updatedAt', 'attachments', 'watchers',
-            'contributors', 'completedBy', 'completedByName', 'published'
-          ]) && contributorsAppendSelfOnly() && completedBySelfOnly() )
+            'contributors', 'completedBy', 'completedByName', 'completedRecordedBy', 'published'
+          ]) && contributorsAppendSelfOnly() && completedByHonest() && completedRecordedBySelf() )
       );
 
       allow delete: if can('tx');
@@ -377,6 +394,33 @@ service cloud.firestore {
         allow create: if active() && request.resource.data.actorId == uid();
         allow update, delete: if false; // history is append-only
       }
+    }
+
+    // --------------------------------------------------------------- trainees
+    // People training at the agency: records, not accounts. Kept by whoever
+    // manages employees; a supervisor reads the trainees in their charge.
+    match /trainees/{traineeId} {
+      function keepsTrainees() { return can('ee') || can('ec'); }
+      function validTrainee() {
+        return request.resource.data.name is string
+          && request.resource.data.name.size() > 0
+          && request.resource.data.name.size() <= 120
+          && request.resource.data.get('field', '') is string
+          && request.resource.data.get('field', '').size() <= 120
+          && request.resource.data.get('supervisorId', '') is string
+          && request.resource.data.get('status', 'active') in ['active', 'completed', 'stopped']
+          && request.resource.data.get('topics', []) is list
+          && request.resource.data.get('topics', []).size() <= 20
+          && notLarger('notes', 2000)
+          && notLarger('phone', 30);
+      }
+      allow read: if keepsTrainees() || can('ev')
+        || (active() && resource.data.get('supervisorId', '') == uid());
+      allow create: if keepsTrainees() && validTrainee()
+        && request.resource.data.createdBy == uid();
+      allow update: if keepsTrainees() && validTrainee()
+        && request.resource.data.get('createdBy', '') == resource.data.get('createdBy', '');
+      allow delete: if keepsTrainees();
     }
 
     // --------------------------------------------------------------- requests

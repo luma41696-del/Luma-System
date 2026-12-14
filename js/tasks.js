@@ -23,7 +23,7 @@ import {
   TASK_STATUSES, PRIORITIES, WORK_TYPES, TASK_TYPE_ORDER, PLATFORMS, BOARD_COLUMNS, summarize,
   sortTasks, filterTasks, isOverdue, isOpen, progressOf, statusLabel, priorityLabel, myTasksQuery,
   allTasksQuery, birthFields, typeOf, departmentOfTask,
-  watchTasks, workersOf
+  watchTasks, workersOf, recordsOutput
 } from './utils/task-model.js';
 import {
   formatDate, formatDateTime, formatDuration, timeAgo, toMillis, toDateTimeInput,
@@ -39,7 +39,7 @@ import { mountTaskAssistant } from './task-ai.js';
 import { attachManagerAssistant } from './manager-ai.js';
 import { buildSuggestions } from './ai-suggestions.js';
 import { openDraft } from './ai-draft.js';
-import { openNewTaskDialog, askPublishCounts } from './task-add.js';
+import { openNewTaskDialog, askPublishCounts, teamFor } from './task-add.js';
 
 const VIEW_KEY = 'luma.taskView';
 
@@ -247,10 +247,10 @@ async function renderBoard(container, ctx) {
       return;
     }
 
-    // A publish asks what went out before it can be ticked; backing out of
-    // that leaves the row exactly as it was.
+    // A publish (or website job) asks what went out before it can be ticked;
+    // backing out of that leaves the row exactly as it was.
     let published = null;
-    if (task.workType === 'publish') {
+    if (recordsOutput(task)) {
       published = await askPublishCounts(task);
       if (!published) return;
     }
@@ -501,13 +501,15 @@ function typeChip(task) {
     <i data-lucide="${attr(type.icon)}"></i>${esc(type.ar)}</span>`;
 }
 
-/** What a finished publish put out, as small chips. */
+/** What a finished publish or website job put out, as small chips. */
 function publishedChips(task) {
   const p = task.published;
-  if (task.workType !== 'publish' || !p) return '';
+  if (!recordsOutput(task) || !p) return '';
   return [
     p.posts ? `<span class="task-chip"><i data-lucide="image" class="icon-sm"></i> ${p.posts} منشور · ${p.images || 0} صورة</span>` : '',
-    p.videos ? `<span class="task-chip"><i data-lucide="video" class="icon-sm"></i> ${p.videos} فيديو</span>` : ''
+    p.videos ? `<span class="task-chip"><i data-lucide="video" class="icon-sm"></i> ${p.videos} فيديو</span>` : '',
+    p.products ? `<span class="task-chip"><i data-lucide="package" class="icon-sm"></i> ${p.products} منتج على الموقع</span>` : '',
+    p.webDev ? `<span class="task-chip"><i data-lucide="code-2" class="icon-sm"></i> ${p.webDev} تطوير</span>` : ''
   ].join('');
 }
 
@@ -1231,6 +1233,10 @@ async function paintDetail(root, task, unsubs) {
   const isAssignee = (task.assignees || []).includes(session.uid);
   const canEdit = can(session.claims, 'tasks.editAll') || task.createdBy === session.uid;
   const canWork = canEdit || isAssignee;
+  // Whoever recorded the finish on someone else's behalf.
+  const recorder = task.completedRecordedBy && task.completedRecordedBy !== task.completedBy
+    ? await getUsers([task.completedRecordedBy]).then((r) => r[0]).catch(() => null)
+    : null;
 
   root.innerHTML = `
     <div class="page-head">
@@ -1319,7 +1325,12 @@ async function paintDetail(root, task, unsubs) {
           <div class="kv"><span class="kv__k">تاريخ الإنجاز</span><span class="kv__v">${esc(task.completedAt ? formatDateTime(task.completedAt) : '—')}</span></div>
           <div class="kv"><span class="kv__k">الوقت المستغرق</span><span class="kv__v num">${esc(formatDuration(task.timeSpentMs || 0))}</span></div>
           ${task.status === 'completed' ? `
-          <div class="kv"><span class="kv__k">أنجزها</span><span class="kv__v fw-700">${esc(task.completedByName || '—')}</span></div>` : ''}
+          <div class="kv"><span class="kv__k">أنجزها</span><span class="kv__v fw-700">${esc(task.completedByName || '—')}</span></div>
+          ${task.completedRecordedBy && task.completedRecordedBy !== task.completedBy ? `
+          <div class="kv"><span class="kv__k">سجّل الإنجاز</span><span class="kv__v">${esc(recorder?.displayName || '—')}</span></div>` : ''}` : ''}
+          ${task.workType === 'web' && task.published ? `
+          <div class="kv"><span class="kv__k">منتجات نُشرت على الموقع</span><span class="kv__v num">${task.published.products || 0}</span></div>
+          <div class="kv"><span class="kv__k">أعمال تطوير الموقع</span><span class="kv__v num">${task.published.webDev || 0}</span></div>` : ''}
           ${task.workType === 'publish' ? `
           <div class="kv"><span class="kv__k">المنصات</span><span class="kv__v">${esc(
             (task.platforms || []).map((k) => PLATFORMS[k]?.ar || k).join('، ') || '—')}</span></div>
@@ -1379,6 +1390,10 @@ async function paintDetail(root, task, unsubs) {
             ${task.status !== 'completed'
               ? '<button class="btn btn--success btn--block" data-quick="completed"><i data-lucide="check"></i> إنهاء المهمة</button>'
               : '<button class="btn btn--secondary btn--block" data-quick="inprogress"><i data-lucide="rotate-ccw"></i> إعادة فتح</button>'}
+            ${!task.isPersonal ? `
+              <button class="btn btn--secondary btn--block" id="done-by-other">
+                <i data-lucide="user-check"></i>
+                ${task.status !== 'completed' ? 'أنجزها أحد من الفريق' : 'تغيير من أنجزها'}</button>` : ''}
           </div>
         </div>` : ''}
 
@@ -1423,6 +1438,10 @@ async function paintDetail(root, task, unsubs) {
       } catch (err) { reportError(err, 'quick-status'); }
     });
   });
+
+  // The work was done by someone else in the team: pick them, and the task is
+  // finished in their name (who recorded it is kept alongside).
+  $('#done-by-other', root)?.addEventListener('click', (e) => pickCompleter(e.currentTarget, task));
 
   /* --------------------------------------------------------- checklist */
   paintChecklist(task, canWork);
@@ -1665,13 +1684,18 @@ async function paintDetail(root, task, unsubs) {
  * client's package is counted in; backing out of that question leaves the
  * task as it was and resolves false.
  *
+ * `completedBy` ({id, displayName}) finishes it in someone else's name — the
+ * colleague who actually did the work. The person recording it is kept in
+ * `completedRecordedBy`, and is not counted as having worked on it.
+ *
  * @returns {Promise<boolean>} false when nothing was changed
  */
-export async function changeStatus(taskId, status, task = null, { published = null } = {}) {
+export async function changeStatus(taskId, status, task = null, { published = null, completedBy = null } = {}) {
   const patch = { status, lastStatusAt: ts(), updatedAt: ts() };
   const finishing = status === 'completed' && task?.status !== 'completed';
+  const worker = completedBy && completedBy.id !== session.uid ? completedBy : null;
 
-  if (finishing && task?.workType === 'publish' && !published) {
+  if (finishing && recordsOutput(task) && !published) {
     published = await askPublishCounts(task);
     if (!published) return false;
   }
@@ -1680,8 +1704,12 @@ export async function changeStatus(taskId, status, task = null, { published = nu
   if (finishing) {
     patch.completedAt = ts();
     patch.progress = 100;
-    patch.completedBy = session.uid;
-    patch.completedByName = sanitizeText(session.profile?.displayName || '', 120);
+    patch.completedBy = worker ? worker.id : session.uid;
+    patch.completedByName = sanitizeText(worker ? worker.displayName : (session.profile?.displayName || ''), 120);
+    if (worker) {
+      patch.completedRecordedBy = session.uid;
+      patch.contributors = arrayUnion(worker.id);
+    }
     if (published) patch.published = published;
     if (task?.startedAt) {
       patch.timeSpentMs = (task.timeSpentMs || 0) + Math.max(0, Date.now() - toMillis(task.startedAt));
@@ -1691,11 +1719,65 @@ export async function changeStatus(taskId, status, task = null, { published = nu
     patch.completedAt = null;
     patch.completedBy = null;
     patch.completedByName = null;
+    if (task?.completedRecordedBy) patch.completedRecordedBy = null;
   }
 
   await updateDoc(ref('tasks', taskId), patch);
-  await logActivity(taskId, 'status', `غيّر الحالة إلى «${statusLabel(status)}»`);
+  if (finishing && worker) {
+    await logActivity(taskId, 'status', `سجّل إنجاز المهمة باسم «${worker.displayName}»`, { contributor: false });
+  } else {
+    await logActivity(taskId, 'status', `غيّر الحالة إلى «${statusLabel(status)}»`);
+  }
   return true;
+}
+
+/**
+ * "Someone in the team did this": pick the colleague, and the task is finished
+ * in their name — or, when it is already finished, the name is corrected.
+ * The task's own people are offered first, then everyone else.
+ */
+async function pickCompleter(anchor, task) {
+  const directory = (await getDirectory().catch(() => [])).filter((u) => u.status !== 'disabled');
+  const own = new Set([...(task.assignees || []), ...(task.responsibleId ? [task.responsibleId] : [])]);
+  const mine = directory.filter((u) => own.has(u.id));
+  const others = directory.filter((u) => !own.has(u.id));
+  const row = (u) => `
+    <button type="button" class="dropdown__item" data-act="${attr(u.id)}">
+      ${avatarHTML(u, 'xs')}<span class="truncate">${esc(u.displayName)}</span>
+      ${u.id === task.completedBy ? '<i data-lucide="check" class="icon-sm" style="margin-inline-start:auto"></i>' : ''}
+    </button>`;
+
+  dropdown(anchor, `
+    ${mine.length ? `<div class="dropdown__header">فريق المهمة</div>${mine.map(row).join('')}` : ''}
+    ${others.length ? `<div class="dropdown__header">باقي الفريق</div>${others.map(row).join('')}` : ''}`,
+  async (id, close) => {
+    close();
+    const person = directory.find((u) => u.id === id);
+    if (!person) return;
+    try {
+      if (task.status === 'completed') {
+        if (person.id === task.completedBy) return;
+        await setCompleter(task, person);
+        toastSuccess(`أصبحت المهمة مسجّلة باسم ${person.displayName}.`);
+        return;
+      }
+      if (!(await changeStatus(task.id, 'completed', task, { completedBy: person }))) return;
+      toastSuccess(`تم إنهاء المهمة باسم ${person.displayName}.`);
+    } catch (err) { reportError(err, 'done-by-other'); }
+  });
+}
+
+/** Correct who finished an already-finished task. */
+async function setCompleter(task, person) {
+  const self = person.id === session.uid;
+  await updateDoc(ref('tasks', task.id), {
+    completedBy: person.id,
+    completedByName: sanitizeText(person.displayName || '', 120),
+    completedRecordedBy: self ? null : session.uid,
+    ...(self ? {} : { contributors: arrayUnion(person.id) }),
+    updatedAt: ts()
+  });
+  await logActivity(task.id, 'status', `غيّر من أنجز المهمة إلى «${person.displayName}»`, { contributor: false });
 }
 
 /**
@@ -1751,7 +1833,7 @@ export async function createTask(fields) {
   return created;
 }
 
-async function logActivity(taskId, type, text) {
+async function logActivity(taskId, type, text, { contributor = true } = {}) {
   try {
     await addDoc(col('tasks', taskId, 'activity'), {
       actorId: session.uid,
@@ -1769,8 +1851,9 @@ async function logActivity(taskId, type, text) {
   //
   // Creating the task is the exception: opening a job and handing it to
   // someone else is not doing it, and recording the author here would credit
-  // them with work they never did.
-  if (type === 'create') return;
+  // them with work they never did. So is recording that a colleague finished
+  // it: the work is theirs, not the recorder's.
+  if (type === 'create' || !contributor) return;
 
   // arrayUnion is idempotent in content but still costs a write and still
   // re-triggers every task listener, so a already-recorded actor is skipped.
@@ -2127,8 +2210,15 @@ export async function openTaskModal({ task = null, personal = false, clientId = 
         const responsibleId = api.$('#t-resp') ? (api.$('#t-resp').value || null) : (task?.responsibleId || null);
         let assignees = [...selected];
         if (deptSelect) {
-          const base = department !== task?.department
-            ? membersOf(department, directory).map((u) => u.id)
+          // Website work goes to its own people inside the department (the
+          // WordPress developers), so switching to or from it re-reads them too.
+          const typeTeamChanged = workType !== task?.workType
+            && !!(WORK_TYPES[workType]?.role || WORK_TYPES[task?.workType]?.role);
+          const team = department === WORK_TYPES[workType]?.dept
+            ? teamFor(workType, directory)
+            : membersOf(department, directory);
+          const base = department !== task?.department || typeTeamChanged
+            ? team.map((u) => u.id)
             : assignees;
           assignees = [...new Set([...base, ...(responsibleId ? [responsibleId] : [])])];
         }
@@ -2151,6 +2241,7 @@ export async function openTaskModal({ task = null, personal = false, clientId = 
           workType,
           department,
           responsibleId,
+          roleTags: WORK_TYPES[workType]?.role ? [WORK_TYPES[workType].role] : [],
           imageCount: workType === 'design' ? (Number(api.$('#t-image-count')?.value) || 0) : null,
           videoCount: workType === 'video' ? (Number(api.$('#t-video-count')?.value) || 0) : null,
           videoDuration: workType === 'video' ? sanitizeText(api.$('#t-video-duration')?.value || '', 40) : null,

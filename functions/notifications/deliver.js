@@ -1,6 +1,7 @@
 /**
- * Delivering a notification: the Firestore document people see in the app, and
- * the push message that reaches a device.
+ * Delivering a notification: the Firestore document people see in the app,
+ * the push message that reaches a device, and an email to the person's own
+ * address (through Resend, once it is configured — see lib/mailer.js).
  *
  * Split out from the triggers so it can be reused by `dispatch.js`, which does
  * the same fan-out for deployments where Firestore triggers cannot run.
@@ -9,9 +10,18 @@
  */
 
 const { db, messaging, FieldValue } = require('../lib/admin');
+const { mailerConfigured, sendBatch, notificationEmail } = require('../lib/mailer');
+const { isValidEmail } = require('../lib/validate');
 
 /** Where the web app is served, ending in a slash. */
 const APP_URL = (process.env.LUMA_PUBLIC_URL || 'https://luma-jo.com/system/').replace(/\/?$/, '/');
+
+/**
+ * Notifications that are not emailed. A chat message is a conversation already
+ * happening on screen; an email for every line would bury the inbox (and the
+ * mail quota). A mention in chat is still emailed.
+ */
+const NOT_EMAILED = new Set(['chatMessage']);
 
 /* -------------------------------------------------------------- delivery */
 
@@ -39,6 +49,8 @@ async function deliver(userIds, payload) {
 
   const batch = db.batch();
   const tokens = [];
+  const emails = [];
+  const emailing = mailerConfigured() && !NOT_EMAILED.has(payload.prefKey);
 
   for (const snap of profiles) {
     if (!snap.exists) continue;
@@ -59,9 +71,30 @@ async function deliver(userIds, payload) {
     });
 
     if (Array.isArray(data.fcmTokens)) tokens.push(...data.fcmTokens.slice(-3));
+
+    // Email goes to the person's own address (`authEmail` is a sign-in
+    // handle, not a mailbox), unless they turned email off in their settings.
+    if (emailing && data.notifPrefs?.email !== false && isValidEmail(data.personalEmail)) {
+      emails.push({
+        to: String(data.personalEmail).trim(),
+        ...notificationEmail({
+          appUrl: APP_URL,
+          name: data.displayName || '',
+          title: payload.title,
+          body: payload.body || '',
+          link: payload.link || ''
+        })
+      });
+    }
   }
 
   await batch.commit().catch((err) => console.error('[notify] batch failed', err));
+
+  // Mail goes out alongside the push rather than ahead of it, so a slow mail
+  // service never delays the device notification.
+  const mailed = emails.length
+    ? sendBatch(emails).catch((err) => console.warn('[notify] email delivery failed', err.message))
+    : null;
 
   if (tokens.length) {
     try {
@@ -91,6 +124,8 @@ async function deliver(userIds, payload) {
       console.warn('[notify] push delivery failed', err.message);
     }
   }
+
+  await mailed;
 }
 
 module.exports = { notify, deliver };

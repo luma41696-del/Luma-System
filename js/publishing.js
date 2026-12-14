@@ -15,7 +15,7 @@ import { can } from './permissions.js';
 import { esc, attr, refreshIcons } from './utils/dom.js';
 import { col, query, where, orderBy, limit, getMany } from './utils/api.js';
 import {
-  WORK_TYPES, outputOf, sumOutput, monthKeyOf, isOverdue, myTasksQuery, watchTasks
+  WORK_TYPES, sumOutput, monthKeyOf, isOverdue, myTasksQuery, watchTasks
 } from './utils/task-model.js';
 import {
   thisMonth, shiftMonth, monthNav, renderSchedule, exportSchedule
@@ -87,10 +87,14 @@ export async function render(container) {
     refreshIcons($('#pub-month'));
 
     const month = inMonth();
-    const publishes = month.filter((t) => t.workType === 'publish');
+    // Social publishing and website publishing both go out to the client, so
+    // both are on this page; each is counted in its own numbers below.
+    const publishes = month.filter((t) => t.workType === 'publish' || t.workType === 'web');
     const published = publishes.filter((t) => t.status === 'completed');
     const late = publishes.filter(isOverdue);
-    const out = sumOutput(published.map(outputOf));
+    // sumOutput takes the tasks themselves: handing it outputs already worked
+    // out (as this once did) counted everything as zero.
+    const out = sumOutput(published);
 
     const stat = (icon, color, value, label) => `
       <div class="stat">
@@ -107,6 +111,7 @@ export async function render(container) {
         ${stat('check-circle-2', '#22C55E', published.length, 'تم نشره')}
         ${stat('image', WORK_TYPES.design.color, out.posts, `بوست (${out.images} صورة)`)}
         ${stat('video', WORK_TYPES.video.color, out.videos, 'فيديو منشور')}
+        ${stat('globe', WORK_TYPES.web.color, out.products, 'منتج على الموقع')}
         ${stat('alert-triangle', '#EF4444', late.length, 'متأخر')}
       </div>`;
     refreshIcons($('#pub-stats'));
@@ -136,9 +141,10 @@ export async function render(container) {
         <div class="table-wrap">
           <table class="table">
             <thead><tr><th>العميل</th><th class="num">مجدول</th><th class="num">نُشر</th>
-              <th class="num">بوست</th><th class="num">صور</th><th class="num">فيديو</th><th></th></tr></thead>
+              <th class="num">بوست</th><th class="num">صور</th><th class="num">فيديو</th>
+              <th class="num">منتجات الموقع</th><th></th></tr></thead>
             <tbody>${rows.map(([id, r]) => {
-              const o = sumOutput(r.done.map(outputOf));
+              const o = sumOutput(r.done);
               return `
                 <tr>
                   <td><strong>${esc(r.name)}</strong></td>
@@ -147,6 +153,7 @@ export async function render(container) {
                   <td class="num">${o.posts}</td>
                   <td class="num">${o.images}</td>
                   <td class="num">${o.videos}</td>
+                  <td class="num">${o.products}</td>
                   <td>${id !== '—' ? `<button class="btn btn--ghost btn--sm" data-pick-client="${attr(id)}">عرض</button>` : ''}</td>
                 </tr>`;
             }).join('')}</tbody>

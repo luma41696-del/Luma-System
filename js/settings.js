@@ -312,6 +312,19 @@ function notificationsTab(host) {
     <div class="grid grid-main mt-4">
       <div class="card">
         <div class="card__head"><div class="card__title"><i data-lucide="bell"></i> تفضيلات الإشعارات</div></div>
+        <label class="switch" style="display:flex;justify-content:space-between;align-items:center;padding:10px 0;
+               border-bottom:1px solid var(--border-soft)">
+          <span>
+            <span class="fw-700"><i data-lucide="mail" class="icon-sm"></i> إرسال الإشعارات إلى بريدي الإلكتروني</span>
+            <span class="fs-xs text-muted ltr" style="display:block">${session.profile?.personalEmail
+              ? esc(session.profile.personalEmail)
+              : `<span dir="rtl">لا يوجد بريد شخصي في ملفك — أضفه من <a href="#/employees/${attr(session.uid)}">ملفي ← تعديل البيانات</a>.</span>`}</span>
+          </span>
+          <span style="display:flex;align-items:center">
+            <input type="checkbox" data-pref="email" ${prefs.email !== false ? 'checked' : ''}>
+            <span class="switch__track"></span>
+          </span>
+        </label>
         ${OPTIONS.map(([key, label]) => `
           <label class="switch" style="display:flex;justify-content:space-between;padding:10px 0;
                  border-bottom:1px solid var(--border-soft)">

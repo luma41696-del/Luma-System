@@ -170,7 +170,7 @@ html[dir="rtl"] .week-task.is-owned.is-late { box-shadow: inset -3px 0 0 var(--d
 
 .nt-types {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: var(--sp-2);
 }
 .nt-type {
@@ -344,12 +344,14 @@ html[dir="rtl"] .week-task.is-owned.is-late { box-shadow: inset -3px 0 0 var(--d
   font-weight: 700;
   cursor: pointer;
 }
+/* The accent is the kind of work being recorded: green for a publish, the
+   website colour for work on a site. */
 .pub-kind.is-on {
-  border-color: #22C55E;
-  background: rgba(34, 197, 94, 0.14);
+  border-color: var(--pub, #22C55E);
+  background: color-mix(in srgb, var(--pub, #22C55E) 14%, transparent);
   color: var(--text-primary);
 }
-.pub-kind.is-on [data-lucide] { color: #22C55E; }
+.pub-kind.is-on [data-lucide] { color: var(--pub, #22C55E); }
 .pub-fields { display: grid; gap: var(--sp-3); }
 .pub-fields[hidden] { display: none; }
 
@@ -522,6 +524,15 @@ html[dir="rtl"] .week-task.is-owned.is-late { box-shadow: inset -3px 0 0 var(--d
   gap: var(--sp-4);
 }
 .pkg-mini__row { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; }
+/* A client with a website or store has two more lines (products, site
+   development): the social three stay on the first row and the website two
+   share the second, so neither row ends in a stray card. */
+.pkg-cards.has-store,
+.pkg-mini__rows.has-store { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.pkg-cards.has-store > *,
+.pkg-mini__rows.has-store > * { grid-column: span 2; }
+.pkg-cards.has-store > :nth-child(n + 4),
+.pkg-mini__rows.has-store > :nth-child(n + 4) { grid-column: span 3; }
 .pkg-mini .pkg-ring { --size: 54px; }
 .pkg-mini .pkg-ring::after { inset: 6px; }
 .pkg-mini .pkg-ring span { font-size: var(--fs-xs); }
@@ -696,7 +707,63 @@ html[dir="rtl"] .week-task.is-owned.is-late { box-shadow: inset -3px 0 0 var(--d
 }
 .pub-bar__filters { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
 .pub-bar__filters .select { min-width: 180px; }
-.pub-stats { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.pub-stats { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+
+/* --------------------------------------------------------- clients report */
+
+.rc-table td { vertical-align: middle; }
+.rc-row { cursor: pointer; }
+.rc-row:hover td { background: var(--bg-hover, var(--bg-inset)); }
+.rc-row.is-open td { background: var(--bg-inset); border-bottom-color: transparent; }
+.rc-lines { display: flex; flex-wrap: wrap; gap: 6px; }
+.rc-line {
+  display: inline-grid;
+  grid-template-columns: auto auto;
+  align-items: center;
+  column-gap: 5px;
+  padding: 4px 8px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--c) 10%, transparent);
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+}
+.rc-line [data-lucide] { width: 13px; height: 13px; color: var(--c); }
+.rc-line b { color: var(--text-primary); }
+.rc-line__bar {
+  grid-column: 1 / -1;
+  height: 3px;
+  margin-top: 3px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--c) 18%, transparent);
+  overflow: hidden;
+}
+.rc-line__bar > span { display: block; height: 100%; background: var(--c); border-radius: inherit; }
+.rc-statement > td { padding: 0 !important; background: var(--bg-inset); }
+.rc-statement__inner { padding: var(--sp-3) var(--sp-4) var(--sp-4); }
+.rc-statement__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+  margin-bottom: var(--sp-3);
+}
+.rc-statement .table { background: var(--bg-surface); border-radius: var(--radius-md); }
+.rc-statement tr[data-open-task] { cursor: pointer; }
+.rc-statement tr.is-late td { color: var(--danger); }
+.rc-sub td { font-weight: 700; font-size: var(--fs-xs); color: var(--text-muted); background: var(--bg-surface-2); }
+#rc-search { min-width: 200px; height: 34px; }
+
+/* --------------------------------------------------------------- trainees */
+
+.trainee__kv {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px var(--sp-3);
+  align-items: center;
+  font-size: var(--fs-sm);
+}
+.trainee__sup { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 
 /* ----------------------------------------------------------- page growth */
 
@@ -1015,10 +1082,13 @@ html[dir="rtl"] .week-task.is-owned.is-late { box-shadow: inset -3px 0 0 var(--d
   .sched-agenda { display: block; }
 
   .pkg-cards,
-  .pkg-mini__rows { grid-template-columns: minmax(0, 1fr); }
+  .pkg-mini__rows,
+  .pkg-cards.has-store,
+  .pkg-mini__rows.has-store { grid-template-columns: minmax(0, 1fr); }
+  .pkg-cards.has-store > *,
+  .pkg-mini__rows.has-store > * { grid-column: auto; }
   .pkg-mini__rows { gap: var(--sp-3); }
   .pub-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .pub-stats .stat:last-child { grid-column: 1 / -1; }
   .pub-bar__filters,
   .pub-bar__filters .select { width: 100%; }
   .month-nav { width: 100%; justify-content: space-between; }
@@ -1033,7 +1103,9 @@ html[dir="rtl"] .week-task.is-owned.is-late { box-shadow: inset -3px 0 0 var(--d
 }
 
 @media (max-width: 900px) and (min-width: 641px) {
-  .pkg-cards { grid-template-columns: minmax(0, 1fr); }
+  .pkg-cards,
+  .pkg-cards.has-store { grid-template-columns: minmax(0, 1fr); }
+  .pkg-cards.has-store > * { grid-column: auto; }
   .pub-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 

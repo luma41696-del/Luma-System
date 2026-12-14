@@ -982,6 +982,10 @@ export function openMonthlyReport(client, tasks, people) {
             return [o.posts && `${o.posts} بوست`, o.images && `${o.images} صورة`, o.videos && `${o.videos} فيديو`]
               .filter(Boolean).join(' · ');
           }
+          if (t.workType === 'web') {
+            return [o.products && `${o.products} منتج على الموقع`, o.webDev && `${o.webDev} تطوير للموقع`]
+              .filter(Boolean).join(' · ');
+          }
           if (o.designs) return `${o.designs} تصميم`;
           if (o.edits) return `${o.edits} فيديو`;
           if (o.shoots) return o.shoots > 1 ? `${o.shoots} جلسات تصوير` : 'جلسة تصوير';

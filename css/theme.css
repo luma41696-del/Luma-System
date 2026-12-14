@@ -673,7 +673,9 @@
 
 .type-tiles { margin-top: auto; padding-top: var(--sp-4); }
 .type-tiles__head { font-size: var(--fs-xs); font-weight: 600; margin-bottom: var(--sp-2); color: var(--text-secondary); }
-.type-tiles__row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+/* However many types are shown (website work joins when it has any open),
+   they share the row equally. */
+.type-tiles__row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; }
 .type-tile {
   display: flex;
   flex-direction: column;

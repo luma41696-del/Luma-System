@@ -8,12 +8,12 @@ import { can, rolesLabel, JOB_ROLES, DEPARTMENTS, departmentsOf, departmentBadge
 import {
   $, $$, esc, attr, refreshIcons, render as mount, emptyState, avatarWithPresence, avatarHTML, debounce
 } from './utils/dom.js';
-import { getDirectory } from './utils/api.js';
+import { getDirectory, getMany, query, col, where, limit } from './utils/api.js';
 import { summarize, allTasksQuery, myTasksQuery, watchTasks } from './utils/task-model.js';
 import { watchAllPresence, WORK_STATES } from './utils/presence.js';
 import { formatDuration, timeAgo } from './utils/format.js';
 
-export async function render(container) {
+export async function render(container, ctx = {}) {
   const unsubs = [];
   const canSeeAll = can(session.claims, 'dashboard.viewCompany') || can(session.claims, 'tasks.editAll');
 
@@ -21,21 +21,47 @@ export async function render(container) {
   let byAssignee = {};
   let filters = { search: '', department: 'all', role: 'all', state: 'all' };
 
-  const directory = (await getDirectory().catch(() => [])).filter((u) => u.status !== 'disabled');
+  const [directory, showTrainees] = await Promise.all([
+    getDirectory().catch(() => []).then((list) => list.filter((u) => u.status !== 'disabled')),
+    traineesTabVisible()
+  ]);
 
-  container.innerHTML = `
-    <div class="page__inner">
+  const head = (sub) => `
       <div class="page-head">
         <div>
           <div class="page-head__title">الفريق</div>
-          <div class="page-head__sub" id="team-count">…</div>
+          <div class="page-head__sub" id="team-count">${sub}</div>
         </div>
         <div class="page-head__actions">
           ${can(session.claims, 'employees.view')
             ? '<a class="btn btn--secondary" href="#/employees"><i data-lucide="id-card"></i> إدارة الموظفين</a>' : ''}
           <a class="btn btn--primary" href="#/chat"><i data-lucide="message-circle"></i> الدردشة</a>
         </div>
-      </div>
+      </div>`;
+  const tabs = (active) => showTrainees ? `
+      <div class="tabs mb-4">
+        <a class="tab${active === 'team' ? ' is-active' : ''}" href="#/team">الفريق</a>
+        <a class="tab${active === 'trainees' ? ' is-active' : ''}" href="#/team?tab=trainees">
+          <i data-lucide="graduation-cap" class="icon-sm"></i> المتدربون</a>
+      </div>` : '';
+
+  // المتدربون: who trains here, under whom, in what — and their certificate.
+  if (ctx.query?.tab === 'trainees' && showTrainees) {
+    container.innerHTML = `
+      <div class="page__inner">
+        ${head('المتدربون في الوكالة، والمسؤول عن كل منهم، ومجال تدريبه')}
+        ${tabs('trainees')}
+        <div id="trainees-host"></div>
+      </div>`;
+    refreshIcons(container);
+    const { renderTrainees } = await import('./trainees.js');
+    return renderTrainees($('#trainees-host'), { directory });
+  }
+
+  container.innerHTML = `
+    <div class="page__inner">
+      ${head('…')}
+      ${tabs('team')}
 
       <div class="grid grid-4 mb-4" id="team-stats"></div>
 
@@ -174,6 +200,17 @@ export async function render(container) {
   }
 
   return () => unsubs.forEach((fn) => { try { fn(); } catch {} });
+}
+
+/**
+ * The trainees tab is for whoever keeps the list (employees.edit/create), and
+ * for an employee who supervises a trainee — they see theirs.
+ */
+async function traineesTabVisible() {
+  if (can(session.claims, 'employees.edit') || can(session.claims, 'employees.create')) return true;
+  const mine = await getMany(query(col('trainees'), where('supervisorId', '==', session.uid), limit(1)))
+    .catch(() => []);
+  return mine.length > 0;
 }
 
 function stat(icon, tone, value, label) {

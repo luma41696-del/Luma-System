@@ -1,8 +1,10 @@
 /**
  * A client's month of work, three ways:
  *
- *   الباقة       what the contract promises each month (posts, videos, shoots)
- *                against what was delivered, and what is still owed
+ *   الباقة       what the contract promises each month (posts, videos, shoots,
+ *                and for a client with a website or store, products put up and
+ *                development done) against what was delivered, and what is
+ *                still owed
  *   جدول النشر   the month's publishing as a calendar, for planning and for
  *                sending to the client
  *   نمو الصفحات  a screenshot of each page every month, read by the assistant
@@ -27,7 +29,7 @@ import {
   monthKeyOf, parsePackageQuota, isOpen, isOverdue, statusLabel
 } from './utils/task-model.js';
 import { AR_DAYS, AR_DAYS_SHORT, dayKey, formatDate, toMillis, monthTitle } from './utils/format.js';
-import { sanitizeText } from './utils/sanitize.js';
+import { sanitizeText, safeUrl } from './utils/sanitize.js';
 import { compressImage, pickFiles } from './utils/upload.js';
 import { lineChart } from './utils/charts.js';
 import { PLATFORMS as SOCIAL_PLATFORMS } from './clients.js';
@@ -73,21 +75,41 @@ export function bindMonthNav(host, getKey, onChange) {
 
 /* ----------------------------------------------------------------- package */
 
-/** The lines a package is measured in, in the order they are shown. */
+/**
+ * The lines a package is measured in, in the order they are shown.
+ *
+ * The website lines (`store`) are services for a client with a website or
+ * online store: products put up on it and development done on it. They are
+ * shown only for such a client, so everyone else's package stays three lines.
+ */
 const PACKAGE_LINES = [
-  { key: 'posts',  label: 'البوستات المنشورة',  icon: 'image',  color: WORK_TYPES.design.color },
-  { key: 'videos', label: 'الفيديوهات المنشورة', icon: 'video',  color: WORK_TYPES.video.color },
-  { key: 'shoots', label: 'جلسات التصوير',      icon: 'camera', color: WORK_TYPES.shoot.color }
+  { key: 'posts',    label: 'البوستات المنشورة',   icon: 'image',        color: WORK_TYPES.design.color },
+  { key: 'videos',   label: 'الفيديوهات المنشورة',  icon: 'video',        color: WORK_TYPES.video.color },
+  { key: 'shoots',   label: 'جلسات التصوير',       icon: 'camera',       color: WORK_TYPES.shoot.color },
+  { key: 'products', label: 'منتجات منشورة على الموقع', icon: 'package-plus', color: WORK_TYPES.web.color, store: true },
+  { key: 'webDev',   label: 'أعمال تطوير الموقع',  icon: 'code-2',       color: WORK_TYPES.it.color,  store: true }
 ];
 
+/** Does this client take website services (a site or an online store)? */
+export function hasStore(client = {}) {
+  const p = client.package || {};
+  return !!(p.hasStore || Number(p.products) > 0 || Number(p.webDev) > 0);
+}
+
 /** A short line saying what a finished task delivered. */
-function detailOf(task) {
+export function detailOf(task) {
   const out = outputOf(task);
   if (task.workType === 'publish') {
     return [
       out.posts && `${out.posts} منشور`,
       out.images && `${out.images} صورة`,
       out.videos && `${out.videos} فيديو`
+    ].filter(Boolean).join(' · ');
+  }
+  if (task.workType === 'web') {
+    return [
+      out.products && `${out.products} منتج على الموقع`,
+      out.webDev && `${out.webDev} تطوير`
     ].filter(Boolean).join(' · ');
   }
   if (task.workType === 'shoot') return out.shoots > 1 ? `${out.shoots} جلسات` : 'جلسة';
@@ -101,7 +123,7 @@ function detailOf(task) {
  * month, computed once.
  */
 export function packageSummary(client, tasks, monthKey) {
-  const quota = { posts: 0, videos: 0, shoots: 0, ...(client.package || {}) };
+  const quota = { posts: 0, videos: 0, shoots: 0, products: 0, webDev: 0, ...(client.package || {}) };
   const finished = tasks
     .filter((t) => t.status === 'completed' && monthKeyOf(t.completedAt) === monthKey)
     .sort((a, b) => toMillis(a.completedAt) - toMillis(b.completedAt));
@@ -110,15 +132,22 @@ export function packageSummary(client, tasks, monthKey) {
     .filter((t) => isOpen(t) && (taskMonth(t) === monthKey || (isOverdue(t) && monthKey === thisMonth())))
     .sort((a, b) => toMillis(a.dueAt) - toMillis(b.dueAt));
 
+  // Website lines show for a client who takes website services, and for
+  // anyone whose month has website work in it anyway.
+  const store = hasStore(client) || out.products > 0 || out.webDev > 0;
+
   return {
     quota,
     out,
     hasPackage: !!client.package,
-    lines: PACKAGE_LINES.map((line) => ({
-      ...line,
-      quota: Number(quota[line.key]) || 0,
-      done: out[line.key]
-    })),
+    store,
+    lines: PACKAGE_LINES
+      .filter((line) => !line.store || store)
+      .map((line) => ({
+        ...line,
+        quota: Number(quota[line.key]) || 0,
+        done: out[line.key]
+      })),
     finished,
     pending
   };
@@ -130,7 +159,7 @@ function ring(done, quota, color) {
     <span class="num">${quota ? `${pct}%` : '—'}</span></div>`;
 }
 
-/** The compact card on the client's overview: this month, three rings. */
+/** The compact card on the client's overview: this month, one ring a line. */
 export function packageMini(client, tasks) {
   const s = packageSummary(client, tasks, thisMonth());
   if (!s.hasPackage) return '';
@@ -140,7 +169,7 @@ export function packageMini(client, tasks) {
         <div class="card__title"><i data-lucide="package"></i> الباقة — ${esc(monthLabel(thisMonth()))}</div>
         <button class="btn btn--ghost btn--sm" data-goto-tab="package">التفاصيل</button>
       </div>
-      <div class="pkg-mini__rows">
+      <div class="pkg-mini__rows${s.store ? ' has-store' : ''}">
         ${s.lines.map((l) => `
           <div class="pkg-mini__row">
             ${ring(l.done, l.quota, l.color)}
@@ -175,11 +204,11 @@ export function packageTab(host, client, tasks, people, state, repaint) {
       ${!s.hasPackage ? `
         <div class="security-note mb-4">
           <i data-lucide="package-open"></i>
-          <div>لم تُحدَّد مكوّنات باقة هذا العميل بعد (عدد البوستات والفيديوهات وجلسات التصوير شهرياً).
+          <div>لم تُحدَّد مكوّنات باقة هذا العميل بعد (عدد البوستات والفيديوهات وجلسات التصوير شهرياً، ومنتجات الموقع إن كان له متجر).
             ${canEdit ? 'اضغط «تحديد الباقة» — تُقترح الأرقام من العقد إن وُجد.' : ''}</div>
         </div>` : ''}
 
-      <div class="pkg-cards">
+      <div class="pkg-cards${s.store ? ' has-store' : ''}">
         ${s.lines.map((l) => `
           <div class="pkg-card" style="--ring:${l.color}">
             ${ring(l.done, l.quota, l.color)}
@@ -252,7 +281,13 @@ function workRow(task, people, done) {
 
 /** Set the package's monthly quotas, suggested from the contract when there is one. */
 export async function openPackageModal(client) {
-  const current = { posts: 0, videos: 0, shoots: 0, title: '', ...(client.package || {}) };
+  const current = {
+    posts: 0, videos: 0, shoots: 0, products: 0, webDev: 0, title: '', siteUrl: '',
+    ...(client.package || {})
+  };
+  // A client already marked for web development starts with the website
+  // services open; anyone can still switch them on or off here.
+  const storeOn = hasStore(client) || (!client.package && (client.services || []).includes('web'));
 
   // The contract is only readable with finance access; without it the form
   // still opens, just without a suggestion.
@@ -294,18 +329,55 @@ export async function openPackageModal(client) {
           <label class="field__label" for="pk-shoots">جلسات تصوير شهرياً</label>
           <input class="input ltr" id="pk-shoots" type="number" min="0" step="1" value="${attr(current.shoots || '')}">
         </div>
+      </div>
+
+      <div class="list-divider"></div>
+      <label class="switch" style="display:flex;justify-content:space-between;align-items:center;padding:6px 0">
+        <span>
+          <span class="fw-700"><i data-lucide="globe" class="icon-sm"></i> للعميل موقع أو متجر إلكتروني</span>
+          <span class="fs-xs text-muted" style="display:block">تُحسب خدمات النشر على الموقع وتطويره ضمن الباقة</span>
+        </span>
+        <span style="display:flex;align-items:center">
+          <input type="checkbox" id="pk-store" ${storeOn ? 'checked' : ''}>
+          <span class="switch__track"></span>
+        </span>
+      </label>
+      <div id="pk-store-fields" ${storeOn ? '' : 'hidden'}>
+        <div class="form-grid mt-3">
+          <div class="field">
+            <label class="field__label" for="pk-products">منتجات تُنشر على الموقع شهرياً</label>
+            <input class="input ltr" id="pk-products" type="number" min="0" step="1" value="${attr(current.products || '')}">
+          </div>
+          <div class="field">
+            <label class="field__label" for="pk-webdev">أعمال تطوير الموقع شهرياً</label>
+            <input class="input ltr" id="pk-webdev" type="number" min="0" step="1" value="${attr(current.webDev || '')}">
+          </div>
+        </div>
+        <div class="field">
+          <label class="field__label" for="pk-site">رابط الموقع أو المتجر <span class="text-muted fs-xs">(اختياري)</span></label>
+          <input class="input ltr" id="pk-site" type="url" placeholder="https://"
+                 value="${attr(current.siteUrl || client.website || '')}">
+        </div>
       </div>`,
     footerHTML: `
       <button class="btn btn--ghost" data-modal-close>إلغاء</button>
       <button class="btn btn--primary" id="pk-save"><i data-lucide="check"></i> حفظ</button>`,
     onMount: (api) => {
+      api.$('#pk-store').addEventListener('change', (e) => { api.$('#pk-store-fields').hidden = !e.target.checked; });
       api.$('#pk-suggest')?.addEventListener('click', () => {
         api.$('#pk-posts').value = suggested.posts || '';
         api.$('#pk-videos').value = suggested.videos || '';
         api.$('#pk-shoots').value = suggested.shoots || '';
+        if (suggested.products || suggested.webDev) {
+          api.$('#pk-store').checked = true;
+          api.$('#pk-store-fields').hidden = false;
+          api.$('#pk-products').value = suggested.products || '';
+          api.$('#pk-webdev').value = suggested.webDev || '';
+        }
       });
       api.$('#pk-save').addEventListener('click', async () => {
         const n = (id) => Math.max(0, Math.floor(Number(api.$(id).value) || 0));
+        const store = api.$('#pk-store').checked;
         const button = api.$('#pk-save');
         setBusy(button, true);
         try {
@@ -315,6 +387,10 @@ export async function openPackageModal(client) {
               posts: n('#pk-posts'),
               videos: n('#pk-videos'),
               shoots: n('#pk-shoots'),
+              hasStore: store,
+              products: store ? n('#pk-products') : 0,
+              webDev: store ? n('#pk-webdev') : 0,
+              siteUrl: store ? safeUrl(api.$('#pk-site').value) : '',
               contractId: contract?.id || client.package?.contractId || null,
               updatedBy: session.uid
             },
@@ -373,8 +449,9 @@ export async function exportPackageReport(client, tasks, monthKey, people, mode 
 
 /* ------------------------------------------------------ publishing schedule */
 
-const SCHEDULE_TYPES = ['publish'];
-const PIPELINE_TYPES = ['design', 'video', 'shoot', 'publish'];
+// What goes out to the client: social publishing, and website publishing.
+const SCHEDULE_TYPES = ['publish', 'web'];
+const PIPELINE_TYPES = ['design', 'video', 'shoot', 'publish', 'web'];
 
 /**
  * A month of publishing as a calendar.
@@ -469,14 +546,16 @@ export async function exportSchedule({ clientName = '', month, tasks, showClient
     const { buildPublishingScheduleSheet, downloadPdf, printSheet, primeCompanyProfile } = await import('./utils/pdf.js');
     await primeCompanyProfile();
     const rows = tasks
-      .filter((t) => t.workType === 'publish' && t.dueAt && monthKeyOf(t.dueAt) === month && t.status !== 'cancelled')
+      .filter((t) => SCHEDULE_TYPES.includes(t.workType) && t.dueAt && monthKeyOf(t.dueAt) === month && t.status !== 'cancelled')
       .sort((a, b) => toMillis(a.dueAt) - toMillis(b.dueAt))
       .map((t) => ({
         date: formatDate(t.dueAt, { short: true }),
         day: AR_DAYS[new Date(toMillis(t.dueAt)).getDay()],
         client: t.clientName || '',
         content: t.description ? `${t.title} — ${t.description.split('\n')[0].slice(0, 90)}` : t.title,
-        platforms: (t.platforms || []).map((k) => PUBLISH_PLATFORMS[k]?.ar || k).join('، '),
+        platforms: t.workType === 'web'
+          ? 'الموقع الإلكتروني'
+          : (t.platforms || []).map((k) => PUBLISH_PLATFORMS[k]?.ar || k).join('، '),
         status: t.status === 'completed' ? 'نُشر' : (isOverdue(t) ? 'متأخر' : statusLabel(t.status))
       }));
     const html = buildPublishingScheduleSheet({ clientName, monthLabel: monthLabel(month), rows, showClient });

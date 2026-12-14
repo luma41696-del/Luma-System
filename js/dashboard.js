@@ -583,9 +583,11 @@ function paintProgress(host, tasks, stats, { team }) {
     <div class="type-tiles">
       <div class="type-tiles__head">المفتوحة حسب النوع <span class="text-muted">· ${open.length}</span></div>
       <div class="type-tiles__row">
-        ${['design', 'video', 'shoot', 'publish'].map((key) => {
+        ${['design', 'video', 'shoot', 'publish', 'web'].map((key) => {
           const type = WORK_TYPES[key];
           const count = open.filter((t) => t.workType === key).length;
+          // Website work is one person's line: shown when there is some open.
+          if (key === 'web' && !count) return '';
           return `
             <div class="type-tile" style="--ev:${type.color}">
               <span class="type-tile__icon"><i data-lucide="${attr(type.icon)}"></i></span>

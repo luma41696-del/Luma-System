@@ -48,12 +48,29 @@ export const WORK_TYPES = {
   video:   { ar: 'مونتاج', long: 'مونتاج فيديو', icon: 'clapperboard', color: '#8B5CF6', dept: 'editing' },
   shoot:   { ar: 'تصوير',  long: 'جلسة تصوير',   icon: 'camera',       color: '#EAB308', dept: 'photography' },
   publish: { ar: 'نشر',    long: 'نشر محتوى',    icon: 'send',         color: '#22C55E', dept: 'accounts' },
+  // Work on a client's website or online store: products put up, or the site
+  // itself developed. It sits in the programming department, but goes to the
+  // people who hold the WordPress title rather than to every programmer.
+  web:     { ar: 'موقع',   long: 'نشر على الموقع', icon: 'globe',      color: '#F97316', dept: 'it',
+             role: 'wordpress', team: 'مطوّر ورد بريس', teamShort: 'ورد بريس' },
   it:      { ar: 'تقني',   long: 'مهمة تقنية',   icon: 'cpu',          color: '#3B82F6', dept: 'it' },
   other:   { ar: 'أخرى',   long: 'مهمة أخرى',    icon: 'briefcase',    color: '#94A3B8', dept: null }
 };
 
 /** The types offered when adding a task, in the order they are shown. */
-export const TASK_TYPE_ORDER = ['design', 'video', 'shoot', 'publish', 'it'];
+export const TASK_TYPE_ORDER = ['design', 'video', 'shoot', 'publish', 'web', 'it'];
+
+/**
+ * Types whose finishing asks what went out, because that is what the client's
+ * package is counted in: a publish (posts, images, videos) and website work
+ * (products put up, development done).
+ */
+export const RECORDED_TYPES = ['publish', 'web'];
+
+/** Does finishing this task ask for its numbers first? */
+export function recordsOutput(task = {}) {
+  return RECORDED_TYPES.includes(task.workType);
+}
 
 /** A task's type, falling back to "other" for anything unknown or unset. */
 export function typeOf(task = {}) {
@@ -84,15 +101,27 @@ export const PLATFORMS = {
  *                            entered when it was finished)
  *   shoots                   a finished shoot is one session
  *   designs / edits          finished production work, before publishing
+ *   products / webDev        website work: products put up on the client's
+ *                            site or store, and development jobs done on it
  */
+export const EMPTY_OUTPUT = Object.freeze({
+  posts: 0, images: 0, videos: 0, shoots: 0, designs: 0, edits: 0, products: 0, webDev: 0
+});
+
 export function outputOf(task = {}) {
-  const out = { posts: 0, images: 0, videos: 0, shoots: 0, designs: 0, edits: 0 };
+  const out = { ...EMPTY_OUTPUT };
   if (task.status !== 'completed') return out;
   const n = (value) => Math.max(0, Number(value) || 0);
   if (task.workType === 'publish') {
     out.posts = n(task.published?.posts);
     out.images = n(task.published?.images);
     out.videos = n(task.published?.videos);
+  } else if (task.workType === 'web') {
+    out.products = n(task.published?.products);
+    out.webDev = n(task.published?.webDev);
+    // Finished with nothing recorded (before the question was asked, or by a
+    // path that skipped it): it still happened, so it counts as one job.
+    if (!out.products && !out.webDev) out.webDev = 1;
   } else if (task.workType === 'shoot') {
     out.shoots = n(task.shootCount) || 1;
   } else if (task.workType === 'design') {
@@ -105,7 +134,7 @@ export function outputOf(task = {}) {
 
 /** outputOf, summed over many tasks. */
 export function sumOutput(tasks = []) {
-  const total = { posts: 0, images: 0, videos: 0, shoots: 0, designs: 0, edits: 0 };
+  const total = { ...EMPTY_OUTPUT };
   for (const task of tasks) {
     const out = outputOf(task);
     for (const key of Object.keys(total)) total[key] += out[key];
@@ -137,7 +166,7 @@ export function taskMonth(task = {}) {
  * setting up the package sees it and corrects it.
  */
 export function parsePackageQuota(services = []) {
-  const quota = { posts: 0, videos: 0, shoots: 0 };
+  const quota = { posts: 0, videos: 0, shoots: 0, products: 0, webDev: 0 };
   const lines = (Array.isArray(services) ? services : String(services || '').split(/[\n،,]/))
     .map((line) => String(line || '').trim())
     .filter(Boolean);
@@ -145,7 +174,11 @@ export function parsePackageQuota(services = []) {
   for (const raw of lines) {
     const line = digits(raw);
     const count = Number(line.match(/\d+/)?.[0]) || 0;
-    if (/تصوير|جلس[ةه]/.test(line)) quota.shoots += count || 1;
+    // Website lines first: "رفع 50 منتج على المتجر" is products, not a post,
+    // and "تطوير الموقع" is development, whatever else the line mentions.
+    if (/منتج|متجر|product/i.test(line)) quota.products += count || 0;
+    else if (/موقع|ووردبريس|ورد بريس|wordpress|website/i.test(line)) quota.webDev += count || 1;
+    else if (/تصوير|جلس[ةه]/.test(line)) quota.shoots += count || 1;
     else if (/فيديو|ريلز|reels?|موشن|مونتاج/i.test(line)) quota.videos += count || 1;
     else if (/تصميم|بوست|منشور|post|ستوري|story/i.test(line)) quota.posts += count || 0;
   }

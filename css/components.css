@@ -807,6 +807,11 @@ html[dir="ltr"] .switch input:checked + .switch__track::after { transform: trans
 .table tbody tr { transition: background var(--t-fast) var(--ease); }
 .table tbody tr:hover { background: var(--bg-hover); }
 .table td.is-strong { color: var(--text-primary); font-weight: 600; }
+/* `.num` makes an element inline-block so a number keeps its own direction
+   inside Arabic text; on a table cell that pulled the cell out of its row and
+   column. A number cell stays a cell, lined up with the rest of the table. */
+.table th.num,
+.table td.num { display: table-cell; text-align: right; }
 .table .row-actions { display: flex; gap: 4px; justify-content: flex-end; }
 
 /* ================================================================== TABS */

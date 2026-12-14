@@ -43,6 +43,27 @@ const memory = { type: 'design', clientId: '' };
 const endOfDayKey = (key) => (key ? new Date(`${key}T23:59:00`) : null);
 
 /**
+ * Who a kind of work goes to. Most types go to their whole department.
+ * Website work goes to the people who hold its title (the WordPress
+ * developers), and to the whole department only while nobody holds it.
+ */
+export function teamFor(typeKey, directory = []) {
+  const t = WORK_TYPES[typeKey] || WORK_TYPES.design;
+  if (t.role) {
+    const holders = directory.filter((u) => u.status !== 'disabled' && (u.roles || []).includes(t.role));
+    if (holders.length) return holders;
+  }
+  return membersOf(t.dept, directory);
+}
+
+/** The name of whoever `teamFor` found: "مطوّر ورد بريس", or the department. */
+function teamName(typeKey, members) {
+  const t = WORK_TYPES[typeKey] || WORK_TYPES.design;
+  const byTitle = t.role && members.some((u) => (u.roles || []).includes(t.role));
+  return byTitle ? t.team : (DEPARTMENT_META[t.dept]?.ar || '');
+}
+
+/**
  * The title a task gets when nobody writes one: its kind and its client, the
  * two things anyone scanning a week needs to read off the row.
  */
@@ -79,8 +100,13 @@ export async function openNewTaskDialog(options = {}) {
   let type = options.type || defaults.workType || null;
   let responsibleId = defaults.responsibleId || (defaults.assignees?.length === 1 ? defaults.assignees[0] : '');
   if (!type && responsibleId) {
-    const dept = departmentsOf(people[responsibleId] || {})[0];
-    type = TASK_TYPE_ORDER.find((key) => WORK_TYPES[key].dept === dept) || null;
+    const person = people[responsibleId] || {};
+    const dept = departmentsOf(person)[0];
+    // A WordPress developer's work is website work; anyone else in their
+    // department gets the department's own type.
+    type = TASK_TYPE_ORDER.find((key) => WORK_TYPES[key].role && (person.roles || []).includes(WORK_TYPES[key].role))
+      || TASK_TYPE_ORDER.find((key) => WORK_TYPES[key].dept === dept && !WORK_TYPES[key].role)
+      || null;
   }
   if (!WORK_TYPES[type] || type === 'other') type = memory.type;
 
@@ -107,7 +133,7 @@ export async function openNewTaskDialog(options = {}) {
                         style="--type:${t.color}">
                   <span class="nt-type__icon"><i data-lucide="${attr(t.icon)}"></i></span>
                   <span class="nt-type__name">${esc(t.ar)}</span>
-                  <span class="nt-type__dept">${esc(DEPARTMENT_META[t.dept]?.short || '')}</span>
+                  <span class="nt-type__dept">${esc(t.teamShort || DEPARTMENT_META[t.dept]?.short || '')}</span>
                 </button>`;
             }).join('')}
           </div>
@@ -275,8 +301,7 @@ export async function openNewTaskDialog(options = {}) {
         refreshIcons(personBtn);
       }
       personBtn?.addEventListener('click', () => {
-        const dept = WORK_TYPES[type].dept;
-        const members = membersOf(dept, directory);
+        const members = teamFor(type, directory);
         const others = directory.filter((u) => u.status !== 'disabled' && !members.includes(u));
         const row = (u) => `
           <button type="button" class="dropdown__item" data-act="${attr(u.id)}">
@@ -285,7 +310,7 @@ export async function openNewTaskDialog(options = {}) {
         dropdown(personBtn, `
           <button type="button" class="dropdown__item" data-act="__none__">
             <i data-lucide="users" class="icon-sm"></i> القسم كاملاً</button>
-          ${members.length ? `<div class="dropdown__header">${esc(DEPARTMENT_META[dept]?.ar || '')}</div>
+          ${members.length ? `<div class="dropdown__header">${esc(teamName(type, members))}</div>
             ${members.map(row).join('')}` : ''}
           ${others.length ? `<div class="dropdown__header">باقي الفريق</div>${others.map(row).join('')}` : ''}`,
         (act, close) => {
@@ -301,21 +326,21 @@ export async function openNewTaskDialog(options = {}) {
         const host = api.$('#nt-summary');
         if (!host) return;
         const t = WORK_TYPES[type];
-        const dept = DEPARTMENT_META[t.dept];
-        const members = membersOf(t.dept, directory);
+        const members = teamFor(type, directory);
+        const team = teamName(type, members);
         const when = day ? dayLabel(day) : 'بدون موعد';
         if (personal) {
           host.innerHTML = `<i data-lucide="user" class="icon-sm"></i>
             <span>${esc(t.long)} · ${esc(when)} — لك وحدك</span>`;
         } else if (!members.length && !responsibleId) {
           host.innerHTML = `<i data-lucide="alert-triangle" class="icon-sm"></i>
-            <span>لا يوجد موظفون في ${esc(dept?.ar || 'هذا القسم')} بعد. حدّد أقسام الموظفين من ملفاتهم، أو اختر مسؤولاً.</span>`;
+            <span>لا يوجد موظفون في ${esc(team || 'هذا القسم')} بعد. حدّد أقسام الموظفين من ملفاتهم، أو اختر مسؤولاً.</span>`;
           host.classList.add('is-warn');
           refreshIcons(host);
           return;
         } else {
           host.innerHTML = `<i data-lucide="send" class="icon-sm"></i>
-            <span>تُسند إلى <strong>${esc(dept?.ar || '')}</strong>
+            <span>تُسند إلى <strong>${esc(team)}</strong>
             ${members.length ? `(${esc(pluralAr(members.length, 'موظف'))})` : ''} · ${esc(when)}</span>`;
         }
         host.classList.remove('is-warn');
@@ -335,7 +360,7 @@ export async function openNewTaskDialog(options = {}) {
         const notes = sanitizeMultiline(api.$('#nt-notes').value, 4000);
         const title = sanitizeText(api.$('#nt-title')?.value || '', 200) || autoTitle(t, client, notes);
 
-        const members = personal ? [] : membersOf(t.dept, directory).map((u) => u.id);
+        const members = personal ? [] : teamFor(type, directory).map((u) => u.id);
         const assignees = personal
           ? [session.uid]
           : [...new Set([...members, ...(responsibleId ? [responsibleId] : [])])];
@@ -349,6 +374,7 @@ export async function openNewTaskDialog(options = {}) {
             workType: type,
             department: t.dept,
             responsibleId: personal ? session.uid : (responsibleId || null),
+            roleTags: t.role ? [t.role] : [],
             platforms: type === 'publish' ? [...platforms] : [],
             clientId: client?.id || null,
             clientName: client ? sanitizeText(client.name, 140) : null,
@@ -410,13 +436,14 @@ export async function quickCreateTask({
 }) {
   const t = WORK_TYPES[type] || WORK_TYPES.design;
   const directory = personal ? [] : await getDirectory().catch(() => []);
-  const assignees = personal ? [session.uid] : membersOf(t.dept, directory).map((u) => u.id);
+  const assignees = personal ? [session.uid] : teamFor(type, directory).map((u) => u.id);
 
   const created = await createTask({
     title: sanitizeText(title, 200) || t.long,
     workType: WORK_TYPES[type] ? type : 'design',
     department: t.dept,
     responsibleId: personal ? session.uid : null,
+    roleTags: t.role ? [t.role] : [],
     platforms: [],
     clientId: clientId || null,
     clientName: clientName ? sanitizeText(clientName, 140) : null,
@@ -435,58 +462,100 @@ export async function quickCreateTask({
 /* ========================================================================== */
 
 /**
- * What went out. Asked when a publish is finished, because "published" with
- * no number is not something a client's package can be counted against:
- * a post with five images and a reel are different deliveries.
+ * What went out, by the kind of task being finished:
  *
- * Resolves with { posts, images, videos } or null if the person backs out —
+ *   نشر   posts (and the images in them) and videos, on social media
+ *   موقع  products put up on the client's site or store, and development
+ *         work done on the site itself
+ *
+ * Asked when the task is finished, because "done" with no number is not
+ * something a client's package can be counted against: a post with five
+ * images and a reel are different deliveries, and so are forty products
+ * and one new page.
+ */
+const RECORD_FORMS = {
+  publish: {
+    title: 'تسجيل النشر',
+    question: 'ما الذي نُشر؟',
+    color: '#22C55E',
+    kinds: [
+      { key: 'post', icon: 'image', label: 'بوست', fields: [
+        { key: 'posts', label: 'عدد المنشورات' },
+        { key: 'images', label: 'عدد الصور في المنشورات',
+          hint: 'مجموع الصور في كل ما نُشر (الكاروسيل يُحسب بعدد صوره).' }
+      ] },
+      { key: 'video', icon: 'video', label: 'فيديو', fields: [
+        { key: 'videos', label: 'عدد الفيديوهات' }
+      ] }
+    ],
+    check(r) {
+      if (!r.posts && !r.videos) return 'اذكر عدد المنشورات أو الفيديوهات التي نُشرت.';
+      if (r.posts && !r.images) return 'اذكر عدد الصور في المنشورات.';
+      return '';
+    }
+  },
+  web: {
+    title: 'تسجيل العمل على الموقع',
+    question: 'ما الذي تم على الموقع؟',
+    color: WORK_TYPES.web.color,
+    kinds: [
+      { key: 'products', icon: 'package-plus', label: 'نشر منتجات', fields: [
+        { key: 'products', label: 'عدد المنتجات المنشورة على الموقع' }
+      ] },
+      { key: 'dev', icon: 'code-2', label: 'تطوير الموقع', fields: [
+        { key: 'webDev', label: 'عدد أعمال التطوير والتعديل',
+          hint: 'كل إضافة أو تعديل على الموقع (صفحة، قسم، إصلاح…) يُحسب عملاً واحداً.' }
+      ] }
+    ],
+    check(r) {
+      return !r.products && !r.webDev ? 'اذكر عدد المنتجات المنشورة أو أعمال التطوير.' : '';
+    }
+  }
+};
+
+/**
+ * Ask what a finished publish or website job put out.
+ *
+ * Resolves with the numbers ({ posts, images, videos } for a publish,
+ * { products, webDev } for website work), or null if the person backs out —
  * in which case the task stays open.
  */
 export function askPublishCounts(task) {
+  const form = RECORD_FORMS[task?.workType] || RECORD_FORMS.publish;
   return new Promise((resolve) => {
     let settled = false;
     const finish = (value) => { if (!settled) { settled = true; resolve(value); } };
     const prev = task?.published || {};
-    let kinds = new Set([
-      ...(prev.videos ? ['video'] : []),
-      ...(prev.posts || !prev.videos ? ['post'] : [])
-    ]);
+
+    // Start on what was recorded before (a reopened task), else the first kind.
+    const kinds = new Set(form.kinds
+      .filter((k) => k.fields.some((f) => Number(prev[f.key]) > 0))
+      .map((k) => k.key));
+    if (!kinds.size) kinds.add(form.kinds[0].key);
 
     openModal({
-      title: 'تسجيل النشر',
-      subtitle: task?.clientName ? `للعميل ${task.clientName}` : (task?.title || ''),
+      title: form.title,
+      // The modal puts its subtitle in as markup, and these are typed names.
+      subtitle: esc(task?.clientName ? `للعميل ${task.clientName}` : (task?.title || '')),
       size: 'sm',
       bodyHTML: `
-        <div class="pub">
-          <div class="nt__label">ما الذي نُشر؟</div>
+        <div class="pub" style="--pub:${form.color}">
+          <div class="nt__label">${esc(form.question)}</div>
           <div class="pub-kinds">
-            <button type="button" class="pub-kind" data-kind="post">
-              <i data-lucide="image"></i><span>بوست</span></button>
-            <button type="button" class="pub-kind" data-kind="video">
-              <i data-lucide="video"></i><span>فيديو</span></button>
+            ${form.kinds.map((k) => `
+              <button type="button" class="pub-kind" data-kind="${attr(k.key)}">
+                <i data-lucide="${attr(k.icon)}"></i><span>${esc(k.label)}</span></button>`).join('')}
           </div>
-
-          <div class="pub-fields" data-for="post">
-            <div class="field">
-              <label class="field__label" for="pub-posts">عدد المنشورات</label>
-              <input class="input ltr" id="pub-posts" type="number" min="0" step="1" inputmode="numeric"
-                     value="${attr(prev.posts ?? 1)}">
-            </div>
-            <div class="field">
-              <label class="field__label" for="pub-images">عدد الصور في المنشورات</label>
-              <input class="input ltr" id="pub-images" type="number" min="0" step="1" inputmode="numeric"
-                     value="${attr(prev.images ?? 1)}">
-              <div class="field__hint">مجموع الصور في كل ما نُشر (الكاروسيل يُحسب بعدد صوره).</div>
-            </div>
-          </div>
-
-          <div class="pub-fields" data-for="video">
-            <div class="field">
-              <label class="field__label" for="pub-videos">عدد الفيديوهات</label>
-              <input class="input ltr" id="pub-videos" type="number" min="0" step="1" inputmode="numeric"
-                     value="${attr(prev.videos ?? 1)}">
-            </div>
-          </div>
+          ${form.kinds.map((k) => `
+            <div class="pub-fields" data-for="${attr(k.key)}">
+              ${k.fields.map((f) => `
+                <div class="field">
+                  <label class="field__label" for="pub-${attr(f.key)}">${esc(f.label)}</label>
+                  <input class="input ltr" id="pub-${attr(f.key)}" type="number" min="0" step="1"
+                         inputmode="numeric" value="${attr(prev[f.key] ?? 1)}">
+                  ${f.hint ? `<div class="field__hint">${esc(f.hint)}</div>` : ''}
+                </div>`).join('')}
+            </div>`).join('')}
         </div>`,
       footerHTML: `
         <button class="btn btn--ghost" data-modal-close>إلغاء</button>
@@ -505,20 +574,16 @@ export function askPublishCounts(task) {
         paint();
 
         api.$('#pub-ok').addEventListener('click', () => {
-          const n = (id) => Math.max(0, Math.floor(Number(api.$(id).value) || 0));
-          const result = {
-            posts: kinds.has('post') ? n('#pub-posts') : 0,
-            images: kinds.has('post') ? n('#pub-images') : 0,
-            videos: kinds.has('video') ? n('#pub-videos') : 0
-          };
-          if (!result.posts && !result.videos) {
-            toastError('اذكر عدد المنشورات أو الفيديوهات التي نُشرت.');
-            return;
+          const result = {};
+          for (const k of form.kinds) {
+            for (const f of k.fields) {
+              result[f.key] = kinds.has(k.key)
+                ? Math.max(0, Math.floor(Number(api.$(`#pub-${f.key}`).value) || 0))
+                : 0;
+            }
           }
-          if (result.posts && !result.images) {
-            toastError('اذكر عدد الصور في المنشورات.');
-            return;
-          }
+          const problem = form.check(result);
+          if (problem) { toastError(problem); return; }
           finish(result);
           api.close();
         });

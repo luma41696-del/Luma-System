@@ -21,6 +21,10 @@ const {
   isValidPhone, isValidIBAN, authEmailFor, generateTempPassword, checkPasswordPolicy
 } = require('../lib/validate');
 const { writeAudit } = require('../lib/audit');
+const { mailerConfigured, sendEmail, layout } = require('../lib/mailer');
+
+/** Where the web app is served, ending in a slash (for the email's logo). */
+const APP_URL = (process.env.LUMA_PUBLIC_URL || 'https://luma-jo.com/system/').replace(/\/?$/, '/');
 
 const opts = { region: REGION, cors: true, enforceAppCheck: false };
 
@@ -110,8 +114,9 @@ exports.reportLoginResult = onCall(opts, async (request) => {
 /**
  * Email a password-reset link to the recovery address on the profile.
  * Always resolves successfully so the response cannot be used to enumerate
- * accounts. Delivery uses the `mail` collection consumed by the Firebase
- * "Trigger Email" extension (see README §Email).
+ * accounts. Delivery goes through Resend when it is configured (lib/mailer.js);
+ * otherwise through the `mail` collection consumed by the Firebase "Trigger
+ * Email" extension (see README §Email).
  */
 exports.requestPasswordReset = onCall(opts, async (request) => {
   const username = normalizeUsername(request.data?.username);
@@ -128,7 +133,20 @@ exports.requestPasswordReset = onCall(opts, async (request) => {
 
     const link = await auth.generatePasswordResetLink(indexed.data().authEmail);
 
-    await db.collection('mail').add({
+    if (mailerConfigured()) {
+      await sendEmail({
+        to: recovery,
+        subject: 'استعادة كلمة المرور — نظام إدارة لوما',
+        html: layout({
+          appUrl: APP_URL,
+          heading: 'استعادة كلمة المرور',
+          greeting: `مرحباً ${profile.data()?.displayName || ''}،`,
+          paragraphs: [`تم طلب إعادة تعيين كلمة المرور لحساب ${username} في نظام إدارة وكالة لوما.`],
+          button: { label: 'إعادة تعيين كلمة المرور', href: link },
+          footnote: 'إذا لم تطلب ذلك، تجاهل هذه الرسالة ولن يتغير شيء. الرابط صالح لفترة محدودة.'
+        })
+      });
+    } else await db.collection('mail').add({
       to: [recovery],
       message: {
         subject: 'استعادة كلمة المرور — نظام إدارة لوما',
