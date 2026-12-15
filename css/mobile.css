@@ -1,0 +1,559 @@
+/* =============================================================================
+   Luma Agency — the phone
+   -----------------------------------------------------------------------------
+   Loaded after theme.css and speaks only below 641px: the computer's layout is
+   untouched. It is the same theme in the same two colours — the accent
+   (`--lime`) for what is selected, the ink (`--ink`) for what you press —
+   arranged the way a phone is held:
+
+     • a header of round buttons around a big page title, with a back button
+       on any page that has a parent;
+     • every choice a pill, in a row that scrolls sideways instead of wrapping;
+     • cards with big corners; clients two to a row, each with its round arrow;
+     • a floating bar of round buttons at the bottom, where the place you are
+       in opens up into a pill with its name — the computer's top pills, moved
+       to where the thumb is;
+     • the full menu as a sheet of round icons with their names under them;
+     • dialogs as sheets that rise from the bottom edge.
+
+   Rules are scoped to [data-theme] so they keep the weight theme.css has.
+   ============================================================================= */
+
+/* The back button only exists for the phone; the computer has its trail. */
+.topbar__back { display: none; }
+.client-card__go { display: none; }
+
+@media (max-width: 640px) {
+  [data-theme] {
+    --topbar-h: 72px;
+    --m-pad: 16px;
+    --m-circle: 42px;
+    --m-card: 26px;
+  }
+
+  /* ================================================================ HEADER */
+
+  [data-theme] .topbar {
+    height: var(--topbar-h);
+    padding-inline: var(--m-pad);
+    gap: 8px;
+  }
+  [data-theme] .topbar__back {
+    display: grid;
+    flex: none;
+  }
+  [data-theme] .topbar__back[hidden] { display: none; }
+  html[dir="ltr"] .topbar__back [data-lucide] { transform: scaleX(-1); }
+
+  /* The page's name, big, on up to two lines between the buttons. */
+  [data-theme] .topbar__title-group { display: flex; flex: 1; min-width: 0; }
+  [data-theme] .topbar__title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    white-space: normal;
+    font-size: 21px;
+    font-weight: 600;
+    line-height: 1.15;
+    letter-spacing: -0.01em;
+  }
+
+  [data-theme] .topbar__actions { gap: 6px; }
+  [data-theme] .topbar__icon-btn,
+  [data-theme] .topbar__date-bell {
+    width: var(--m-circle);
+    height: var(--m-circle);
+    border-radius: 50%;
+    background: var(--bg-surface-2);
+    border: 1px solid var(--border);
+    color: var(--text-primary);
+  }
+  [data-theme] .topbar__icon-btn [data-lucide],
+  [data-theme] .topbar__date-bell [data-lucide] { width: 19px; height: 19px; }
+  [data-theme] .topbar__date-bell .dot { top: 9px; inset-inline-end: 10px; }
+
+  /* The work status shrinks to its coloured dot in a circle; the timer stays
+     beside it while on a break, since that is the number one checks. */
+  [data-theme] #status-btn {
+    height: var(--m-circle);
+    min-width: var(--m-circle);
+    padding: 0;
+    gap: 6px;
+    justify-content: center;
+    background: var(--bg-surface-2);
+    font-size: 0;
+  }
+  [data-theme] #status-btn .status-pill__dot { width: 11px; height: 11px; }
+  [data-theme] #status-btn #break-timer { font-size: 13px; padding-inline-end: 12px; }
+  [data-theme] #status-btn:has(#break-timer) { padding-inline-start: 12px; }
+
+  /* The profile is its photo alone, the same size as the buttons. */
+  [data-theme] .profile-menu-btn {
+    height: auto;
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+  [data-theme] .profile-menu-btn .avatar {
+    width: var(--m-circle);
+    height: var(--m-circle);
+    font-size: 15px;
+  }
+
+  [data-theme] .main.is-scrolled .topbar { border-bottom-color: transparent; }
+
+  /* ================================================================== PAGE */
+
+  [data-theme] .main .page {
+    padding: calc(var(--topbar-h) + 6px) var(--m-pad) calc(112px + env(safe-area-inset-bottom));
+  }
+
+  /* On a list page the header already names it; the page keeps only its
+     count and its buttons. A page with a parent (a client, a task, an
+     invoice) keeps its own heading, which names the one thing it is about. */
+  .app-shell:not(.is-detail) .page-head__title { display: none; }
+  .page-head {
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .page-head__title {
+    font-size: 26px;
+    font-weight: 600;
+    line-height: 1.2;
+    letter-spacing: -0.015em;
+  }
+  .page-head__sub { font-size: 13px; margin-top: 0; }
+  .page-head__actions { gap: 8px; }
+  .page-head__actions .btn { height: 44px; padding-inline: 18px; border-radius: var(--radius-pill); }
+
+  /* ============================================================= CHOICES */
+
+  /* Tabs are pills in a row that scrolls to the screen's edge. */
+  [data-theme] .tabs {
+    gap: 8px;
+    margin: 0 calc(var(--m-pad) * -1) 16px;
+    padding: 2px var(--m-pad);
+    border-bottom: 0;
+    scroll-padding-inline: var(--m-pad);
+  }
+  [data-theme] .tab {
+    flex: none;
+    height: 42px;
+    padding: 0 18px;
+    margin: 0;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 14px;
+  }
+  [data-theme] .tab.is-active {
+    background: var(--lime);
+    border: 1px solid transparent;
+    color: var(--lime-ink);
+  }
+  [data-theme] .tab.is-active .badge { background: var(--ink); color: var(--text-on-ink); }
+
+  /* Segmented choices keep their pill; their options get room for a thumb. */
+  [data-theme] .btn-group { padding: 4px; }
+  [data-theme] .btn-group button { min-height: 38px; padding-inline: 14px; }
+
+  /* Filters: the search field a full pill, the pickers pills two to a row,
+     no box around them. */
+  [data-theme] .filter-bar {
+    gap: 8px;
+    padding: 0;
+    background: none;
+    border: 0;
+    border-radius: 0;
+    margin-bottom: 16px;
+  }
+  [data-theme] .filter-bar__label { display: none; }
+  [data-theme] .filter-bar .input,
+  [data-theme] .filter-bar .select {
+    flex: 1 1 calc(50% - 4px);
+    min-width: 0;
+    height: 44px;
+    border-radius: var(--radius-pill);
+    padding-inline: 16px;
+    font-size: 14px;
+  }
+  [data-theme] .filter-bar .select { padding-inline-end: 36px; }
+  [data-theme] .filter-bar .input {
+    flex-basis: 100%;
+    height: 48px;
+    background: var(--bg-surface);
+    border-color: transparent;
+  }
+
+  /* ================================================================ CARDS */
+
+  [data-theme] .card,
+  [data-theme] .stat,
+  [data-theme] .kpi { border-radius: var(--m-card); }
+
+  /* Number cards two to a row, the icon a circle above the figure. */
+  .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .grid-4 > .stat {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 16px;
+  }
+  .grid-4 > .stat .stat__icon { width: 40px; height: 40px; border-radius: 50%; }
+  .grid-4 > .stat .stat__value { font-size: 26px; }
+
+  /* The week's day strip: rounded squares, the chosen day in the accent. */
+  [data-theme] .week-pill {
+    border-radius: 18px;
+    background: var(--bg-surface);
+    border-color: transparent;
+  }
+  [data-theme] .week-pill.is-today { border-color: var(--text-primary); }
+  [data-theme] .week-pill.is-on {
+    background: var(--lime);
+    color: color-mix(in srgb, var(--lime-ink) 80%, transparent);
+    box-shadow: none;
+  }
+  [data-theme] .week-pill.is-on .week-pill__date { color: var(--lime-ink); }
+
+  /* ============================================================== CLIENTS */
+
+  /* Two to a row: the logo in a circle, the name, who to talk to, the state,
+     and a round arrow to open it. */
+  .client-grid.grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  [data-theme] .client-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-height: 196px;
+    padding: 14px;
+    border-radius: var(--m-card);
+    transition: transform var(--t-fast) var(--ease);
+  }
+  [data-theme] .client-card:active { transform: scale(0.98); }
+  .client-card__top { flex-direction: column; gap: 10px !important; }
+  .client-card__logo {
+    width: 52px !important;
+    height: 52px !important;
+    border-radius: 50% !important;
+    background: var(--bg-surface-2);
+  }
+  .client-card__name {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.3;
+  }
+  .client-card__contact { margin-top: 2px; }
+  .client-card__status { margin-top: 10px !important; }
+  .client-card__tags,
+  .client-card__rule,
+  .client-card__foot { display: none !important; }
+  .client-card__go {
+    position: absolute;
+    inset-block-end: 12px;
+    inset-inline-end: 12px;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    background: var(--bg-surface-2);
+    border: 1px solid var(--border);
+    color: var(--text-primary);
+  }
+  .client-card__go [data-lucide] { width: 17px; height: 17px; }
+  html[dir="ltr"] .client-card__go [data-lucide] { transform: scaleX(-1); }
+
+  /* ======================================================= CLIENT PROFILE */
+
+  /* The client's own card: the logo big and centred, the name and contact
+     under it, then the actions as a row of round buttons. */
+  .cp-hero__row { flex-direction: column; align-items: center !important; text-align: center; }
+  .cp-hero__logo {
+    width: 96px !important;
+    height: 96px !important;
+    border-radius: 50% !important;
+  }
+  .cp-hero__body { min-width: 0 !important; width: 100%; }
+  .cp-hero__name-row { justify-content: center; }
+  .cp-hero__name { font-size: 24px !important; font-weight: 600 !important; }
+  .cp-hero__body .tag-list { justify-content: center; }
+  .cp-hero__actions {
+    flex-direction: row !important;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 10px !important;
+    min-width: 0 !important;
+  }
+  /* Icon-only circles: the words stay for screen readers, at no size. */
+  .cp-hero__actions .btn {
+    width: 54px;
+    height: 54px;
+    padding: 0;
+    gap: 0;
+    border-radius: 50%;
+    font-size: 0;
+  }
+  .cp-hero__actions .btn [data-lucide] { width: 20px; height: 20px; }
+  [data-theme] .cp-hero__actions .btn--ghost {
+    background: var(--bg-surface-2);
+    border: 1px solid var(--border);
+  }
+  .cp-hero .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 14px; }
+  .cp-hero .kv { flex-direction: column; align-items: flex-start; gap: 0; }
+  .cp-hero .kv__v { text-align: start; }
+
+  /* =========================================================== BOTTOM BAR */
+
+  /* A floating bar of round buttons. The place you are in opens into a pill
+     with its name; the middle one, in ink, adds a task. */
+  [data-theme] .bottom-nav {
+    inset-inline: 12px;
+    inset-block-end: calc(10px + env(safe-area-inset-bottom));
+    height: 68px;
+    padding: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border-soft);
+    background: color-mix(in srgb, var(--bg-surface) 84%, transparent);
+    -webkit-backdrop-filter: blur(18px) saturate(1.4);
+    backdrop-filter: blur(18px) saturate(1.4);
+    box-shadow: 0 18px 40px -16px rgba(0, 0, 0, 0.35);
+  }
+  [data-theme] .bottom-nav__item {
+    flex: none;
+    width: 54px;
+    height: 54px;
+    flex-direction: row;
+    gap: 7px;
+    border-radius: var(--radius-pill);
+    background: var(--bg-surface-2);
+    border: 1px solid var(--border);
+    color: var(--text-primary);
+    font-size: 13px;
+    font-weight: 700;
+    white-space: nowrap;
+    transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+  }
+  [data-theme] .bottom-nav__item [data-lucide] { width: 21px; height: 21px; transform: none; }
+  /* The name is kept for screen readers and shown only on the active pill. */
+  [data-theme] .bottom-nav__item span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  [data-theme] .bottom-nav__item.is-active {
+    flex: 1 1 auto;
+    width: auto;
+    max-width: 150px;
+    padding-inline: 14px 18px;
+    background: var(--lime);
+    border-color: transparent;
+    color: var(--lime-ink);
+  }
+  [data-theme] .bottom-nav__item.is-active span {
+    position: static;
+    width: auto;
+    height: auto;
+    clip: auto;
+  }
+  [data-theme] .bottom-nav__item.is-active::after { display: none; }
+  [data-theme] .bottom-nav__add {
+    flex: none;
+    width: 54px;
+    height: 54px;
+    margin: 0;
+    border-radius: 50%;
+    background: var(--ink);
+    color: var(--text-on-ink);
+    box-shadow: none;
+  }
+  [data-theme] .bottom-nav__add [data-lucide] { width: 24px; height: 24px; }
+
+  /* =========================================================== MENU SHEET */
+
+  /* "المزيد" opens every place as a sheet from the bottom: a grid of round
+     icons with their names under them. The rail's collapsed state means
+     nothing here, so its rules are answered with the same weight. */
+  [data-theme] .sidebar,
+  [data-theme] .app-shell.is-collapsed .sidebar {
+    inset: auto 0 0 0;
+    width: auto;
+    max-height: 86vh;
+    padding: 10px 18px calc(18px + env(safe-area-inset-bottom));
+    border: 0;
+    border-radius: 30px 30px 0 0;
+    background: var(--bg-app);
+    align-items: stretch;
+    transform: translateY(105%);
+    box-shadow: 0 -20px 50px -20px rgba(0, 0, 0, 0.4);
+  }
+  [data-theme] .app-shell.is-drawer-open .sidebar { transform: none; }
+  [data-theme] .sidebar::before {
+    content: "";
+    align-self: center;
+    flex: none;
+    width: 40px;
+    height: 5px;
+    margin-bottom: 12px;
+    border-radius: 3px;
+    background: var(--border-strong);
+  }
+
+  [data-theme] .sidebar__brand,
+  [data-theme] .sidebar__cta { display: none !important; }
+
+  /* Who you are, as a pill across the top of the sheet. */
+  [data-theme] .sidebar__profile,
+  [data-theme] .app-shell.is-collapsed .sidebar__profile {
+    display: flex;
+    justify-content: flex-start;
+    padding: 6px;
+    padding-inline-end: 16px;
+    margin-bottom: 12px;
+    border-radius: var(--radius-pill);
+    background: var(--bg-surface);
+    border: 0;
+  }
+  [data-theme] .sidebar__profile-info,
+  [data-theme] .app-shell.is-collapsed .sidebar__profile-info { display: flex; flex-direction: column; }
+  [data-theme] .sidebar__profile .avatar { width: 44px; height: 44px; }
+
+  [data-theme] .sidebar__search,
+  [data-theme] .app-shell.is-collapsed .sidebar__search { display: block; margin-bottom: 14px; }
+  [data-theme] .sidebar__search input { height: 46px; background: var(--bg-surface); border-color: transparent; }
+
+  [data-theme] .nav-section__title { display: none !important; }
+  [data-theme] .sidebar__nav { margin: 0; padding: 0; }
+  [data-theme] #nav-primary {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 14px 6px;
+  }
+  [data-theme] .nav-item,
+  [data-theme] .app-shell.is-collapsed .nav-item {
+    position: relative;
+    flex-direction: column;
+    justify-content: flex-start;
+    align-items: center;
+    gap: 6px;
+    width: auto;
+    height: auto;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    color: var(--text-secondary);
+    font-size: 11.5px;
+    font-weight: 600;
+    text-align: center;
+  }
+  [data-theme] .nav-item [data-lucide],
+  [data-theme] .app-shell.is-collapsed .nav-item [data-lucide] {
+    width: 58px;
+    height: 58px;
+    padding: 18px;
+    border-radius: 50%;
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    stroke-width: 2;
+  }
+  [data-theme] .nav-item.is-active,
+  [data-theme] .app-shell.is-collapsed .nav-item.is-active {
+    background: none;
+    color: var(--text-primary);
+  }
+  [data-theme] .nav-item.is-active [data-lucide],
+  [data-theme] .app-shell.is-collapsed .nav-item.is-active [data-lucide] {
+    background: var(--lime);
+    color: var(--lime-ink);
+  }
+  [data-theme] .nav-item__label,
+  [data-theme] .app-shell.is-collapsed .nav-item__label {
+    display: block;
+    width: 100%;
+    flex: none;
+    white-space: normal;
+    line-height: 1.3;
+  }
+  [data-theme] .nav-item__badge,
+  [data-theme] .app-shell.is-collapsed .nav-item__badge {
+    position: absolute;
+    top: 0;
+    inset-inline-end: calc(50% - 32px);
+  }
+  [data-theme] .nav-item__badge:not([hidden]),
+  [data-theme] .app-shell.is-collapsed .nav-item__badge:not([hidden]) { display: grid; }
+  [data-theme] .nav-item::after,
+  [data-theme] .app-shell.is-collapsed .nav-item::after { display: none; }
+
+  /* The theme, help and sign-out buttons, in a row at the foot. */
+  [data-theme] .sidebar__footer { padding-top: 16px; border-top: 0; }
+  [data-theme] .sidebar__tools,
+  [data-theme] .app-shell.is-collapsed .sidebar__tools {
+    flex-direction: row;
+    justify-content: center;
+    gap: 12px;
+  }
+  [data-theme] .sidebar__tools .icon-btn,
+  [data-theme] .app-shell.is-collapsed .sidebar__tools .icon-btn {
+    width: 48px;
+    height: 48px;
+    background: var(--bg-surface);
+    border: 0;
+    color: var(--text-primary);
+  }
+  /* Narrowing the rail means nothing on a phone. */
+  [data-theme] #collapse-toggle { display: none; }
+
+  /* ============================================================== DIALOGS */
+
+  /* Sheets from the bottom edge, with a handle. */
+  [data-theme] .modal {
+    position: relative;
+    border-radius: 30px 30px 0 0;
+    border: 0;
+  }
+  [data-theme] .modal::before {
+    content: "";
+    position: absolute;
+    top: 8px;
+    left: 50%;
+    width: 40px;
+    height: 5px;
+    margin-left: -20px;
+    border-radius: 3px;
+    background: var(--border-strong);
+  }
+  [data-theme] .modal__head { padding: 26px 20px 14px; border-bottom: 0; }
+  [data-theme] .modal__title { font-size: 19px; font-weight: 600; }
+  [data-theme] .modal__body { padding: 6px 20px 20px; }
+  [data-theme] .modal__foot { padding: 12px 20px 16px; border-top: 0; }
+
+  [data-theme] .dropdown { border-radius: 22px; padding: 8px; }
+
+  /* The install card sits above the floating bar. */
+  .install-card { inset-block-end: calc(92px + env(safe-area-inset-bottom)); border-radius: 26px; }
+}
+
+@media (max-width: 380px) {
+  [data-theme] { --m-circle: 40px; --m-pad: 14px; }
+  [data-theme] .topbar__title { font-size: 19px; }
+  [data-theme] .bottom-nav__item,
+  [data-theme] .bottom-nav__add { width: 50px; height: 50px; }
+}

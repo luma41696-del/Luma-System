@@ -128,37 +128,40 @@ export async function render(container) {
       active: ['نشط', 'success'], paused: ['متوقف مؤقتاً', 'warning'], ended: ['منتهي', '']
     };
 
-    host.innerHTML = `<div class="grid grid-auto">${rows.map((c) => {
+    // The client-card__ classes are for the phone (mobile.css), which lays
+    // these two to a row with a round arrow; the computer ignores them.
+    host.innerHTML = `<div class="grid grid-auto client-grid">${rows.map((c) => {
       const [label, tone] = STATUS[c.status || 'active'] || STATUS.active;
       const manager = people[c.accountManagerId];
       return `
-        <a class="card" href="#/clients/${attr(c.id)}" style="text-decoration:none;color:inherit">
-          <div class="flex gap-3 items-start">
+        <a class="card client-card" href="#/clients/${attr(c.id)}" style="text-decoration:none;color:inherit">
+          <div class="flex gap-3 items-start client-card__top">
             ${c.logoURL
-              ? `<img src="${attr(c.logoURL)}" alt="${attr(c.name)}"
+              ? `<img class="client-card__logo" src="${attr(c.logoURL)}" alt="${attr(c.name)}"
                    style="width:52px;height:52px;border-radius:var(--radius-md);object-fit:cover;flex:none">`
-              : `<span class="stat__icon stat__icon--brand" style="width:52px;height:52px">
+              : `<span class="stat__icon stat__icon--brand client-card__logo" style="width:52px;height:52px">
                    <i data-lucide="briefcase"></i></span>`}
             <div class="flex-1" style="min-width:0">
-              <div class="fw-700 truncate">${esc(c.name)}</div>
-              <div class="fs-xs text-muted truncate">${esc(c.contactPerson || 'بدون مسؤول تواصل')}</div>
-              <span class="badge badge--${attr(tone)} mt-2">${esc(label)}</span>
+              <div class="fw-700 truncate client-card__name">${esc(c.name)}</div>
+              <div class="fs-xs text-muted truncate client-card__contact">${esc(c.contactPerson || 'بدون مسؤول تواصل')}</div>
+              <span class="badge badge--${attr(tone)} mt-2 client-card__status">${esc(label)}</span>
             </div>
           </div>
 
-          <div class="tag-list mt-3">
+          <div class="tag-list mt-3 client-card__tags">
             ${(c.services || []).slice(0, 3).map((s) => `<span class="badge">${esc(SERVICES[s] || s)}</span>`).join('')}
             ${(c.services || []).length > 3 ? `<span class="badge">+${(c.services || []).length - 3}</span>` : ''}
           </div>
 
-          <div class="list-divider"></div>
-          <div class="flex justify-between items-center fs-xs text-muted">
+          <div class="list-divider client-card__rule"></div>
+          <div class="flex justify-between items-center fs-xs text-muted client-card__foot">
             <span class="flex items-center gap-2">
               ${manager ? avatarHTML(manager, 'xs') : ''}
               ${esc(manager?.displayName || 'بدون مدير حساب')}
             </span>
             <span>${c.contractEnd ? `ينتهي ${esc(formatDate(c.contractEnd, { short: true }))}` : ''}</span>
           </div>
+          <span class="client-card__go" aria-hidden="true"><i data-lucide="arrow-up-left"></i></span>
         </a>`;
     }).join('')}</div>`;
     refreshIcons(host);

@@ -77,18 +77,20 @@ export async function render(container, ctx) {
     const STATUS = { active: ['نشط', 'success'], paused: ['متوقف', 'warning'], ended: ['منتهي', ''] };
     const [statusLabel, tone] = STATUS[client.status || 'active'] || STATUS.active;
 
+    // The cp-hero classes are for the phone (mobile.css): the logo centred,
+    // the actions as a row of round buttons. The computer ignores them.
     root.innerHTML = `
-      <div class="card">
-        <div class="flex gap-4 items-start" style="flex-wrap:wrap">
+      <div class="card cp-hero">
+        <div class="flex gap-4 items-start cp-hero__row" style="flex-wrap:wrap">
           ${client.logoURL
-            ? `<img src="${attr(client.logoURL)}" alt="${attr(client.name)}"
+            ? `<img class="cp-hero__logo" src="${attr(client.logoURL)}" alt="${attr(client.name)}"
                  style="width:84px;height:84px;border-radius:var(--radius-lg);object-fit:cover;flex:none">`
-            : `<span class="stat__icon stat__icon--brand" style="width:84px;height:84px;border-radius:var(--radius-lg)">
+            : `<span class="stat__icon stat__icon--brand cp-hero__logo" style="width:84px;height:84px;border-radius:var(--radius-lg)">
                  <i data-lucide="briefcase" class="icon-lg"></i></span>`}
 
-          <div class="flex-1" style="min-width:220px">
-            <div class="flex items-center gap-3" style="flex-wrap:wrap">
-              <h1 style="font-size:var(--fs-2xl);font-weight:800">${esc(client.name)}</h1>
+          <div class="flex-1 cp-hero__body" style="min-width:220px">
+            <div class="flex items-center gap-3 cp-hero__name-row" style="flex-wrap:wrap">
+              <h1 class="cp-hero__name" style="font-size:var(--fs-2xl);font-weight:800">${esc(client.name)}</h1>
               <span class="badge badge--${attr(tone)}">${esc(statusLabel)}</span>
             </div>
             <div class="fs-sm text-muted">${esc(client.contactPerson || 'بدون مسؤول تواصل')}</div>
@@ -101,7 +103,7 @@ export async function render(container, ctx) {
             </div>
           </div>
 
-          <div class="flex-col gap-2" style="min-width:170px">
+          <div class="flex-col gap-2 cp-hero__actions" style="min-width:170px">
             ${can(session.claims, 'clients.edit')
               ? '<button class="btn btn--secondary" id="edit-client"><i data-lucide="pencil"></i> تعديل</button>' : ''}
             ${can(session.claims, 'tasks.create')

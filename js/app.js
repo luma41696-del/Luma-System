@@ -294,6 +294,17 @@ function onRouteChanged({ route, path }) {
   $$('.bottom-nav__item').forEach((node) => node.classList.toggle('is-active', node.dataset.bnav === bnav));
   $('.topbar')?.classList.toggle('is-searching', false);
 
+  // A page about one thing (a client, a task, an invoice) has a parent to go
+  // back to. The phone shows a back button for it, and lets the page's own
+  // heading name the thing; on a list page the header's title is enough.
+  const parent = route?.path?.includes(':') ? (route.crumbKeys || route.crumbs || []).at(-1)?.[1] : null;
+  shell.classList.toggle('is-detail', !!parent);
+  const back = $('#topbar-back');
+  if (back) {
+    back.hidden = !parent;
+    if (parent) back.setAttribute('href', parent);
+  }
+
   const title = route?.titleKey ? t(route.titleKey) : (route?.title || t('app.brand'));
   $('#page-title').textContent = title;
   document.title = `${title} · ${t('app.name')}`;

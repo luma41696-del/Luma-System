@@ -29,6 +29,8 @@
   <link rel="stylesheet" href="css/features.css">
   <!-- Last: the "لوما" design — rail, pill navigation, cards, tables. -->
   <link rel="stylesheet" href="css/theme.css">
+  <!-- The phone's own arrangement of that look; speaks only below 641px. -->
+  <link rel="stylesheet" href="css/mobile.css">
 
   <!-- Restore the saved theme and language before first paint to avoid a flash. -->
   <script>
@@ -152,6 +154,13 @@
                 data-i18n-aria-label="sidebar.menu">
           <i data-lucide="menu"></i>
         </button>
+
+        <!-- Phones: back to the page this one belongs to (a client to the
+             clients, a task to the tasks). Shown only where there is one. -->
+        <a class="topbar__icon-btn topbar__back" id="topbar-back" href="#/" hidden
+           aria-label="رجوع" title="رجوع">
+          <i data-lucide="arrow-right"></i>
+        </a>
 
         <div class="topbar__title-group">
           <div class="topbar__title" id="page-title">الرئيسية</div>
