@@ -499,6 +499,14 @@
 .doc-footer__tagline { font-weight: 800; color: var(--doc-ink); font-size: 11.5px; }
 .doc-footer__stamp { text-align: left; color: var(--doc-faint); white-space: nowrap; }
 
+/* A report too wide for portrait: the same A4, on its side. */
+.doc-sheet--landscape {
+  width: 1123px;
+  min-height: 794px;
+}
+.doc-sheet--landscape .doc-table td.num,
+.doc-sheet--landscape .doc-table th.num { padding-inline-start: 10px; }
+
 /* ------------------------------------------------------------------- print */
 
 /* Off-screen staging container used while rasterising to PDF. */

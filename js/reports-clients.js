@@ -297,47 +297,64 @@ export async function renderClientsReport(container, { tabs = '' } = {}) {
   });
 
   /* ------------------------------------------------------------ exports */
-  const lineText = (s) => s.lines.map((l) => `${l.label}: ${l.done}/${l.quota || '—'}`).join(' · ');
+  /**
+   * What each client got this month, one column a kind of output: posts,
+   * the images in them, videos, shoots, products put up on the website and
+   * development on it. A figure with a package quota reads "done / quota".
+   * The website columns are "—" for a client without a website or store.
+   */
+  const OUTPUT_COLUMNS = [
+    { key: 'posts',    label: 'البوستات' },
+    { key: 'images',   label: 'الصور' },
+    { key: 'videos',   label: 'الفيديوهات' },
+    { key: 'shoots',   label: 'جلسات التصوير' },
+    { key: 'products', label: 'النشر على الموقع', store: true },
+    { key: 'webDev',   label: 'تطوير الموقع', store: true }
+  ];
+  const quotaOf = (r, key) => Number(r.s.quota?.[key]) || 0;
+  const figure = (done, quota) => (quota ? `${done} / ${quota}` : String(done));
+  const outputCell = (r, c) => (c.store && !r.s.store ? '—' : figure(r.s.out[c.key] || 0, quotaOf(r, c.key)));
+  const total = (list, fn) => list.reduce((n, r) => n + fn(r), 0);
 
   function sheet(list) {
+    const counted = (key) => total(list, (r) => r.s.out[key] || 0);
     return sheetTools.buildReportSheet({
       title: 'تقرير العملاء',
       subtitle: 'ما في باقة كل عميل، وما تم، وما بقي',
       periodLabel: monthLabel(state.month),
+      // The paper is the summary and the one table: each client's statement
+      // stays on the screen and in the CSV.
+      // Eight columns a client do not fit a portrait page.
+      landscape: true,
       sections: [{
         title: 'الملخص',
         rows: [
           ['عدد العملاء', list.length],
-          ['أعمال منجزة', list.reduce((n, r) => n + r.s.finished.length, 0)],
-          ['لم يتم بعد', list.reduce((n, r) => n + r.s.pending.length, 0)],
-          ['متأخر', list.reduce((n, r) => n + r.late, 0)]
+          ['أعمال منجزة', total(list, (r) => r.s.finished.length)],
+          ['لم يتم بعد', total(list, (r) => r.s.pending.length)],
+          ['متأخر', total(list, (r) => r.late)],
+          ['البوستات المنشورة', counted('posts')],
+          ['الصور المنشورة', counted('images')],
+          ['الفيديوهات المنشورة', counted('videos')],
+          ['النشر على الموقع (منتجات)', counted('products')]
         ]
       }],
       tables: [
         {
           title: 'جميع العملاء',
-          head: ['العميل', 'الباقة', 'المنجز من الباقة', 'منجز', 'لم يتم', 'متأخر'],
+          head: ['العميل', 'الباقة', ...OUTPUT_COLUMNS.map((c) => c.label)],
+          numeric: [2, 3, 4, 5, 6, 7],
+          compact: true,
           rows: list.map((r) => [
-            r.client.name, r.client.package?.title || (r.s.hasPackage ? 'باقة' : '—'),
-            r.s.hasPackage || r.s.finished.length ? lineText(r.s) : '—',
-            r.s.finished.length, r.s.pending.length, r.late
-          ])
-        },
-        // Each client's statement, for those with work this month.
-        ...list.filter((r) => r.s.finished.length || r.s.pending.length).map((r) => ({
-          title: `كشف ${r.client.name}`,
-          head: ['التاريخ', 'النوع', 'العمل', 'الناتج', 'المنفّذ'],
-          rows: [
-            ...r.s.finished.map((t) => [
-              formatDate(t.completedAt, { short: true }), typeOf(t).ar, t.title,
-              detailOf(t) || '—', t.completedByName || people[t.completedBy]?.displayName || '—'
-            ]),
-            ...r.s.pending.map((t) => [
-              t.dueAt ? formatDate(t.dueAt, { short: true }) : '—', typeOf(t).ar, t.title,
-              isOverdue(t) ? 'متأخرة' : 'لم تتم بعد', people[t.responsibleId]?.displayName || '—'
-            ])
+            r.client.name,
+            r.client.package?.title || (r.s.hasPackage ? 'باقة' : '—'),
+            ...OUTPUT_COLUMNS.map((c) => outputCell(r, c))
+          ]),
+          foot: [
+            'المجموع', '',
+            ...OUTPUT_COLUMNS.map((c) => figure(counted(c.key), total(list, (r) => quotaOf(r, c.key))))
           ]
-        }))
+        }
       ]
     });
   }
@@ -376,7 +393,7 @@ export async function renderClientsReport(container, { tabs = '' } = {}) {
     const out = [];
     for (const r of visible()) {
       const base = { 'العميل': r.client.name, 'الباقة': r.client.package?.title || '' };
-      for (const l of r.s.lines) base[l.label] = `${l.done}/${l.quota || 0}`;
+      for (const c of OUTPUT_COLUMNS) base[c.label] = outputCell(r, c);
       for (const task of r.s.finished) {
         out.push({ ...base, 'الحالة': 'منجز', 'التاريخ': formatDate(task.completedAt), 'النوع': typeOf(task).ar,
           'العمل': task.title, 'الناتج': detailOf(task), 'المنفّذ': task.completedByName || '' });
@@ -387,7 +404,8 @@ export async function renderClientsReport(container, { tabs = '' } = {}) {
       }
       if (!r.s.finished.length && !r.s.pending.length) out.push({ ...base, 'الحالة': 'لا أعمال' });
     }
-    // Clients differ in their package lines, so the columns are all of them.
+    // Not every row has every column (a client with no work has no task
+    // columns), so the header is all of them.
     const headers = [...new Set(out.flatMap((row) => Object.keys(row)))];
     t.downloadCsv(out, `luma-clients-${state.month}`, headers);
     toastSuccess('تم تصدير الملف.');

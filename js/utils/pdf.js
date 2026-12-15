@@ -20,6 +20,10 @@ import { getOne } from './api.js';
 import { dinarsInWords } from './arabic-words.js';
 
 const A4 = { width: 794, height: 1123 }; // px @96dpi
+/** The same paper turned on its side, for wide tables. */
+const A4_LANDSCAPE = { width: A4.height, height: A4.width };
+/** The page a sheet is laid out on: it says so itself, with `.doc-sheet--landscape`. */
+const pageOf = (sheetEl) => (sheetEl?.classList.contains('doc-sheet--landscape') ? A4_LANDSCAPE : A4);
 
 /* ------------------------------------------------------- company profile */
 
@@ -306,8 +310,8 @@ function sheetFooter({ payment = false, reference = '', note = '', stamp = true 
   </footer>`;
 }
 
-function sheet(header, body, footer, { variant = '' } = {}) {
-  const cls = variant ? ` doc-sheet--${variant}` : '';
+function sheet(header, body, footer, { variant = '', landscape = false } = {}) {
+  const cls = `${variant ? ` doc-sheet--${variant}` : ''}${landscape ? ' doc-sheet--landscape' : ''}`;
   return `<div class="doc-sheet${cls}">${header}<main class="doc-body">${body}</main>${footer}</div>`;
 }
 
@@ -491,7 +495,22 @@ function buildDepartureSheet(request, employee = {}, manager = {}) {
 }
 
 /** Printable employee / team report. `sections` = [{title, rows:[[k,v],…]}] */
-export function buildReportSheet({ title, subtitle, periodLabel, employee = {}, sections = [], tables = [] }) {
+/**
+ * A report: a few summary figures, then tables.
+ *
+ * A table is { title, head, rows } and may also carry
+ *   numeric  the column indexes holding figures, lined up on their edge
+ *   foot     a totals row, set in bold under the rest
+ *   compact  tighter rows, for long tables
+ * `landscape` turns the page on its side for tables too wide for portrait.
+ */
+export function buildReportSheet({
+  title, subtitle, periodLabel, employee = {}, sections = [], tables = [], landscape = false
+}) {
+  const cell = (table, tag, value, i) => {
+    const num = (table.numeric || []).includes(i) ? ' class="num"' : '';
+    return `<${tag}${num}>${esc(value)}</${tag}>`;
+  };
   return sheet(
     sheetHeader({
       title,
@@ -505,13 +524,15 @@ export function buildReportSheet({ title, subtitle, periodLabel, employee = {}, 
         ${s.rows.map(([k, v]) => row(k, v)).join('')}
       </div>`)).join('')}
       ${tables.map((table) => section(table.title, `
-        <table class="doc-table">
-          <thead><tr>${table.head.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead>
+        <table class="doc-table${table.compact ? ' doc-table--compact' : ''}">
+          <thead><tr>${table.head.map((h, i) => cell(table, 'th', h, i)).join('')}</tr></thead>
           <tbody>${table.rows.map((r) =>
-            `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody>
+            `<tr>${r.map((c, i) => cell(table, 'td', c, i)).join('')}</tr>`).join('')}
+            ${table.foot ? `<tr class="doc-table__sum">${table.foot.map((c, i) => cell(table, 'td', c, i)).join('')}</tr>` : ''}</tbody>
         </table>`)).join('')}
     `,
-    sheetFooter({ note: 'تقرير آلي — البيانات مستخرجة من قاعدة بيانات النظام' })
+    sheetFooter({ note: 'تقرير آلي — البيانات مستخرجة من قاعدة بيانات النظام' }),
+    { landscape }
   );
 }
 
@@ -1485,8 +1506,16 @@ async function ensureLibs() {
  * block after it.
  */
 function paginate(sheetEl) {
-  const PAGE = A4.height;
-  const TOP = 44;               // breathing room at the top of a continuation page
+  const PAGE = pageOf(sheetEl).height;
+  // The same margin at the head of a continuation page and at its foot, so
+  // every break leaves equal space on either side of it.
+  const TOP = 44;
+  const BOTTOM = 44;
+  const USABLE = PAGE - TOP - BOTTOM;
+  // The last page's foot keeps that same margin.
+  const footer = sheetEl.querySelector('.doc-sheet__footer');
+  if (footer) footer.style.paddingBottom = `${BOTTOM}px`;
+
   const atoms = sheetEl.querySelectorAll([
     '.doc-lead', '.doc-clause', '.doc-section__title', '.doc-box', '.doc-row',
     '.doc-list li', '.doc-table thead', '.doc-table tbody tr', '.doc-totals__row',
@@ -1504,18 +1533,22 @@ function paginate(sheetEl) {
     const top = box.top - origin;
     const bottom = box.bottom - origin;
     const height = bottom - top;
-    if (height <= 0 || height > PAGE - TOP * 2) continue;
+    if (height <= 0 || height > USABLE) continue;
 
     const page = Math.floor(top / PAGE);
-    if (Math.floor((bottom - 1) / PAGE) === page) continue;      // fits where it is
+    // Already inside the page's margins: TOP from its head, BOTTOM from its foot.
+    if (top >= page * PAGE + TOP && bottom <= (page + 1) * PAGE - BOTTOM) continue;
 
-    // Keep a heading with what follows: never leave one at the foot of a page.
-    const push = (page + 1) * PAGE + TOP - top;
+    // A block that starts in the head margin moves down to the margin's edge;
+    // one that runs past the foot margin moves to the next page's head.
+    const push = top < page * PAGE + TOP
+      ? page * PAGE + TOP - top
+      : (page + 1) * PAGE + TOP - top;
     // A table's first row never leaves its header and heading behind: the
     // whole section moves instead, as long as it is short enough to.
     const lead = el.matches('tbody tr:first-child')
       ? [el.closest('.doc-section'), el.closest('table')].find((box) =>
-          box && box.getBoundingClientRect().height <= PAGE - TOP * 2)
+          box && box.getBoundingClientRect().height <= USABLE)
       : null;
     if (lead) {
       const leadTop = lead.getBoundingClientRect().top - origin;
@@ -1553,7 +1586,8 @@ function paginate(sheetEl) {
 }
 
 /**
- * Rasterise a `.doc-sheet` into a multi-page A4 PDF and download it.
+ * Rasterise a `.doc-sheet` into a multi-page A4 PDF and download it — on its
+ * side when the sheet is `.doc-sheet--landscape`.
  * @param {string} html     markup from one of the build*Sheet helpers
  * @param {string} fileName without extension
  */
@@ -1563,8 +1597,13 @@ export async function downloadPdf(html, fileName = 'luma-document') {
   try {
     await ensureLibs();
     await document.fonts?.ready;
+    // The logo is not on any screen of the app, so its first read happens
+    // here, and the snapshot below is taken at once. Wait for every image, or
+    // the mark comes out of the PDF empty.
+    await Promise.all([...host.querySelectorAll('img')].map((img) => img.decode().catch(() => {})));
 
     const sheetEl = host.querySelector('.doc-sheet');
+    const page = pageOf(sheetEl);
     paginate(sheetEl);
 
     const canvas = await window.html2canvas(sheetEl, {
@@ -1572,11 +1611,13 @@ export async function downloadPdf(html, fileName = 'luma-document') {
       backgroundColor: '#ffffff',
       useCORS: true,
       logging: false,
-      windowWidth: A4.width
+      windowWidth: page.width
     });
 
     const { jsPDF } = window.jspdf;
-    const pdf = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
+    const pdf = new jsPDF({
+      orientation: page === A4_LANDSCAPE ? 'landscape' : 'portrait', unit: 'pt', format: 'a4'
+    });
     const pageW = pdf.internal.pageSize.getWidth();
     const pageH = pdf.internal.pageSize.getHeight();
     const imgH = (canvas.height * pageW) / canvas.width;
@@ -1627,6 +1668,11 @@ export function printSheet(html) {
   if (host.querySelector('.doc-sheet--quote, .doc-sheet--scope, .doc-sheet--receipt')) {
     pageStyle = document.createElement('style');
     pageStyle.textContent = '@page { size: A4; margin: 0; }';
+    document.head.append(pageStyle);
+  } else if (host.querySelector('.doc-sheet--landscape')) {
+    // A wide report goes to the printer on its side, like its PDF.
+    pageStyle = document.createElement('style');
+    pageStyle.textContent = '@page { size: A4 landscape; margin: 10mm; }';
     document.head.append(pageStyle);
   }
 
