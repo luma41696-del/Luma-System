@@ -82,7 +82,8 @@ async function deliver(userIds, payload) {
           name: data.displayName || '',
           title: payload.title,
           body: payload.body || '',
-          link: payload.link || ''
+          link: payload.link || '',
+          kind: payload.kind
         })
       });
     }

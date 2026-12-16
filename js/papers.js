@@ -74,10 +74,26 @@ export async function renderPapers(container, ctx) {
       text: 'ملخص أعمال العميل لشهر محدد.' }
   ].filter(Boolean);
 
-  const [clients, directory] = await Promise.all([
+  const [clients, directory, officialDoc] = await Promise.all([
     getMany(query(col('clients'), orderBy('name'), limit(300))).catch(() => []),
-    getDirectory().catch(() => [])
+    getDirectory().catch(() => []),
+    getOne('settings', 'officialPapers').catch(() => null)
   ]);
+
+  // Designs adopted as official papers (مصمم الأوراق). One that stands in for
+  // a built-in paper takes its card; the rest are papers of their own.
+  const official = Object.entries(officialDoc?.items || {});
+  for (const [designId, item] of official) {
+    const m = item.replaces && makers.find((x) => x.key === item.replaces);
+    if (m) Object.assign(m, { key: `design:${designId}`, original: item.replaces, title: item.title || m.title,
+      badge: 'معتمد', text: 'تصميم معتمد من مصمم الأوراق. النموذج الأصلي متاح من داخله.' });
+  }
+  makers.push(...official.filter(([, item]) => !item.replaces).map(([designId, item]) => ({
+    key: `design:${designId}`, icon: item.icon || 'file-badge', title: item.title || 'مستند رسمي',
+    badge: 'معتمد', text: 'مستند رسمي من مصمم الأوراق.'
+  })));
+  makers.push({ key: 'designer', icon: 'pen-tool', title: 'مصمم الأوراق', badge: 'جديد',
+    text: 'صمّم ورقة بحرية مثل كانفا، واحفظها أو اعتمدها مستنداً رسمياً.' });
   const people = Object.fromEntries(directory.map((u) => [u.id, u]));
   const clientOf = (id) => clients.find((c) => c.id === id) || null;
 
@@ -129,6 +145,13 @@ export async function renderPapers(container, ctx) {
   });
 
   function make(key) {
+    if (key === 'designer') { location.hash = '#/designer'; return; }
+    if (key.startsWith('design:')) {
+      const original = makers.find((m) => m.key === key)?.original;
+      return import('./designer.js')
+        .then((d) => d.openOfficialPaper(key.slice(7), { original: original ? () => make(original) : null }))
+        .catch((err) => reportError(err, 'official paper'));
+    }
     if (key === 'ready-quote') return openQuoteModal(clients, null, READY_QUOTE);
     if (key === 'quote') return openQuoteModal(clients);
     if (key === 'contract') return openContractModal(clients);

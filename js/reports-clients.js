@@ -21,6 +21,29 @@ import {
 } from './client-work.js';
 
 /**
+ * Every client task that belongs to a month: due, finished or created in it,
+ * plus (for the current month) whatever is still open from before and now
+ * late. Each is a range on one field, which needs no extra index. The home
+ * page's clients panel counts from this too, so the two always agree.
+ * @param {string} month  "YYYY-MM"
+ */
+export async function loadClientMonthTasks(month) {
+  const [y, m] = month.split('-').map(Number);
+  const from = new Date(y, m - 1, 1);
+  const to = new Date(y, m, 1);
+  const range = (field) => getMany(query(col('tasks'),
+    where(field, '>=', from), where(field, '<', to), orderBy(field), limit(1500)));
+  const late = month === thisMonth()
+    ? getMany(query(col('tasks'), where('dueAt', '<', from), orderBy('dueAt', 'desc'), limit(400)))
+      .then((list) => list.filter(isOverdue))
+    : Promise.resolve([]);
+  const lists = await Promise.all([range('dueAt'), range('completedAt'), range('createdAt'), late]);
+  const byId = new Map();
+  for (const list of lists) for (const t of list) if (!t.deleted && t.clientId) byId.set(t.id, t);
+  return [...byId.values()];
+}
+
+/**
  * @param {HTMLElement} container
  * @param {{tabs:string}} o  the reports page's tab strip, already marked up
  */
@@ -73,19 +96,7 @@ export async function renderClientsReport(container, { tabs = '' } = {}) {
   // current month) whatever is still open from before and now late. Each is
   // a range on one field, which needs no extra index.
   async function load() {
-    const [y, m] = state.month.split('-').map(Number);
-    const from = new Date(y, m - 1, 1);
-    const to = new Date(y, m, 1);
-    const range = (field) => getMany(query(col('tasks'),
-      where(field, '>=', from), where(field, '<', to), orderBy(field), limit(1500)));
-    const late = state.month === thisMonth()
-      ? getMany(query(col('tasks'), where('dueAt', '<', from), orderBy('dueAt', 'desc'), limit(400)))
-        .then((list) => list.filter(isOverdue))
-      : Promise.resolve([]);
-    const lists = await Promise.all([range('dueAt'), range('completedAt'), range('createdAt'), late]);
-    const byId = new Map();
-    for (const list of lists) for (const t of list) if (!t.deleted && t.clientId) byId.set(t.id, t);
-    tasks = [...byId.values()];
+    tasks = await loadClientMonthTasks(state.month);
   }
 
   function compute() {

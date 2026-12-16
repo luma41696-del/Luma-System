@@ -44,7 +44,9 @@ export const PLATFORMS = {
 export async function render(container) {
   const unsubs = [];
   let clients = [];
-  let filters = { search: '', status: 'all', manager: 'all' };
+  // Ended and paused clients stay out of the list until asked for: nobody
+  // works on them, so they would only crowd the ones we do.
+  let filters = { search: '', status: 'active', manager: 'all' };
 
   const directory = await getDirectory().catch(() => []);
   const people = Object.fromEntries(directory.map((u) => [u.id, u]));
@@ -66,10 +68,10 @@ export async function render(container) {
         <span class="filter-bar__label"><i data-lucide="filter"></i> تصفية</span>
         <input class="input" id="f-search" type="search" placeholder="ابحث باسم العميل…">
         <select class="select" id="f-status">
-          <option value="all">كل الحالات</option>
-          <option value="active">نشط</option>
+          <option value="active" selected>العملاء النشطون</option>
           <option value="paused">متوقف مؤقتاً</option>
           <option value="ended">منتهي</option>
+          <option value="all">كل الحالات</option>
         </select>
         <select class="select" id="f-manager">
           <option value="all">كل مديري الحسابات</option>
@@ -110,7 +112,10 @@ export async function render(container) {
       return true;
     });
 
-    $('#client-count').textContent = `${rows.length} عميل من أصل ${clients.length}`;
+    const hidden = filters.status === 'active'
+      ? clients.filter((c) => (c.status || 'active') !== 'active').length : 0;
+    $('#client-count').textContent = `${rows.length} عميل`
+      + (hidden ? ` · ${hidden} منتهٍ أو متوقف مخفي` : ` من أصل ${clients.length}`);
 
     const host = $('#client-list');
     if (!rows.length) {

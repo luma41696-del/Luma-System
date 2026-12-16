@@ -143,7 +143,9 @@ exports.requestPasswordReset = onCall(opts, async (request) => {
           greeting: `مرحباً ${profile.data()?.displayName || ''}،`,
           paragraphs: [`تم طلب إعادة تعيين كلمة المرور لحساب ${username} في نظام إدارة وكالة لوما.`],
           button: { label: 'إعادة تعيين كلمة المرور', href: link },
-          footnote: 'إذا لم تطلب ذلك، تجاهل هذه الرسالة ولن يتغير شيء. الرابط صالح لفترة محدودة.'
+          footnote: 'إذا لم تطلب ذلك، تجاهل هذه الرسالة ولن يتغير شيء. الرابط صالح لفترة محدودة.',
+          label: 'أمان الحساب',
+          icon: '🔐'
         })
       });
     } else await db.collection('mail').add({

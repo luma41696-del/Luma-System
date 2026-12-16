@@ -221,7 +221,9 @@ export async function openNewTaskDialog(options = {}) {
         const rows = [
           `<button type="button" class="dropdown__item" data-act="__none__">
              <i data-lucide="ban" class="icon-sm"></i> بدون عميل</button>`,
-          ...clients.map((c) => `
+          // Ended and paused clients aren't offered for new work, unless
+          // this task already belongs to one.
+          ...clients.filter((c) => (c.status || 'active') === 'active' || c.id === clientId).map((c) => `
             <button type="button" class="dropdown__item" data-act="${attr(c.id)}">
               ${avatarHTML({ name: c.name, photoURL: c.logoURL }, 'xs')}
               <span class="truncate">${esc(c.name)}</span>

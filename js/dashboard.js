@@ -98,9 +98,31 @@ function createScope(root) {
 /* ========================================================================== */
 
 /**
+ * The clients panel (each current client's month: done, not done, forgotten,
+ * and the package cycle) heads the page for whoever follows clients: the team
+ * view, or anyone who can see both clients and reports.
+ */
+function showClientsPanel(team) {
+  return can(session.claims, 'clients.view') && (team || can(session.claims, 'reports.view'));
+}
+
+/** Mount the clients panel into a frame that has room for it. */
+async function mountHomeClients(root, scope) {
+  const host = $('#home-clients', root);
+  if (!host) return;
+  try {
+    const { mountClientsPanel } = await import('./home-clients.js');
+    if (scope.live) await mountClientsPanel(host, scope);
+  } catch (err) {
+    reportError(err, 'home clients panel');
+  }
+}
+
+/**
  * Both home pages share one frame, top to bottom:
  *
  *   greeting + the day's main actions
+ *   the clients this month        — for whoever follows clients
  *   the quick-add line            — a task in one line and Enter
  *   month progress · four numbers · the last two weeks as bars
  *   the open tasks as a sortable table, with the calendar beside it
@@ -109,7 +131,7 @@ function createScope(root) {
  * The employee sees their own work; whoever runs the company (or leads the
  * team, like the account manager) sees everyone's.
  */
-function frameHTML({ title, sub, actions, team }) {
+function frameHTML({ title, sub, actions, team, clients = showClientsPanel(team) }) {
   return `
     <section class="hello">
       <div class="hello__text">
@@ -124,6 +146,7 @@ function frameHTML({ title, sub, actions, team }) {
       </div>
     </section>
 
+    ${clients ? '<div id="home-clients"></div>' : ''}
     <div id="break-banner"></div>
     <div id="quick-task"></div>
 
@@ -224,6 +247,7 @@ async function renderEmployee(root, scope) {
     (await import('./task-add.js')).openNewTaskDialog({ personal: !canCreate });
   });
   mountQuickTask($('#quick-task', root), scope, { personal: !canCreate });
+  mountHomeClients(root, scope);
 
   /* ------------------------------------------------------ break controls */
   // One timer for the banner, replaced on every repaint rather than piling up.
@@ -366,6 +390,7 @@ async function renderManager(root, scope) {
     (await import('./task-add.js')).openNewTaskDialog();
   });
   mountQuickTask($('#quick-task', root), scope, { personal: false });
+  mountHomeClients(root, scope);
 
   const directory = await getDirectory().catch(() => []);
   if (!scope.live) return;

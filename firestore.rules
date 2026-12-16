@@ -725,6 +725,42 @@ service cloud.firestore {
       allow write: if can('sm');
     }
 
+    // Paper designs (مصمم الأوراق). Whoever makes papers may design; a
+    // design belongs to whoever made it. Only settings.manage adopts a design
+    // as an official paper (and records that in settings/officialPapers), so
+    // nobody else may set or clear `official`, nor save over an official one.
+    match /designs/{designId} {
+      function designer() {
+        return active() && (can('dv') || can('pv') || can('fm') || can('ee'));
+      }
+      function validDesign(d) {
+        return d.title is string && d.title.size() <= 120
+          && d.content is string && d.content.size() <= 950000
+          && d.size in ['a4', 'a4l'];
+      }
+      allow read: if designer();
+      allow create: if designer() && validDesign(request.resource.data)
+        && request.resource.data.createdBy == uid()
+        && request.resource.data.official == false;
+      allow update: if designer() && validDesign(request.resource.data)
+        && request.resource.data.createdBy == resource.data.createdBy
+        && (can('sm')
+          || (resource.data.createdBy == uid()
+            && resource.data.official != true
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['official', 'officialFor'])));
+      allow delete: if can('sm') || (designer() && resource.data.createdBy == uid() && resource.data.official != true);
+
+      // Pictures placed in a design, kept beside it so the design stays small.
+      match /assets/{assetId} {
+        allow read: if designer();
+        allow create: if designer()
+          && request.resource.data.data is string && request.resource.data.data.size() <= 950000
+          && request.resource.data.createdBy == uid();
+        allow delete: if can('sm')
+          || (designer() && get(/databases/$(database)/documents/designs/$(designId)).data.createdBy == uid());
+      }
+    }
+
     // Deny everything not explicitly matched above.
     match /{document=**} {
       allow read, write: if false;
