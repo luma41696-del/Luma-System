@@ -446,7 +446,7 @@ const QUOTE_VALIDITY = 14;
  * The terms a quotation starts with. Every one can be edited or removed in
  * the dialog; they are only here so nobody has to type the usual ones again.
  */
-const DEFAULT_QUOTE_TERMS = [
+export const DEFAULT_QUOTE_TERMS = [
   'يُدفع المبلغ مقدماً في بداية كل شهر.',
   'يلتزم العميل بتزويد الوكالة بالمحتوى والمعلومات اللازمة في الوقت المناسب.',
   'لا تشمل الأسعار تكاليف الإعلانات الممولة، وتُدفع للمنصات بشكل منفصل.',

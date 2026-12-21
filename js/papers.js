@@ -656,7 +656,7 @@ function openSalaryReceipt(directory) {
 }
 
 /** The topics the company's training certificate lists by default. */
-const TRAINING_TOPICS = [
+export const TRAINING_TOPICS = [
   'التخطيط للحملات الإعلانية',
   'التصميم الجرافيكي وإنتاج المحتوى البصري',
   'التواصل مع العملاء وإدارة علاقاتهم',

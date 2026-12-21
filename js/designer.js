@@ -33,6 +33,7 @@ import {
 import { pickFiles } from './utils/upload.js';
 import { companyProfile, primeCompanyProfile } from './utils/pdf.js';
 import { formatDate, dayKey, timeAgo } from './utils/format.js';
+import { dinarsInWords } from './utils/arabic-words.js';
 
 /* ================================================================ basics */
 
@@ -72,6 +73,38 @@ export const REPLACEABLE = [
   ['contract', 'عقد عميل', 'file-signature'],
   ['invoice', 'فاتورة', 'receipt']
 ];
+
+/** What a built-in paper does that a designed copy of it does not. */
+const ORIGINAL_DOES = {
+  'ready-quote': 'النموذج الأصلي يحفظ العرض برقمه في الأرشيف. النسخة المعدّلة تُطبع فقط ولا تُحفظ فيه.',
+  quote: 'النموذج الأصلي يحفظ العرض برقمه في الأرشيف. النسخة المعدّلة تُطبع فقط ولا تُحفظ فيه.',
+  contract: 'النموذج الأصلي يسجّل العقد في النظام. النسخة المعدّلة تُطبع فقط ولا تُسجَّل.',
+  invoice: 'النموذج الأصلي يسجّل الفاتورة في المالية. النسخة المعدّلة تُطبع فقط ولا تدخل الحسابات.',
+  'salary-receipt': 'النموذج الأصلي يعبّئ المبالغ من كشف الرواتب. في النسخة المعدّلة تُكتب المبالغ يدوياً.',
+  report: 'النموذج الأصلي يسحب مهام الشهر تلقائياً. في النسخة المعدّلة تُكتب الأعمال يدوياً.'
+};
+
+/** Figures worked out from the other fields of a paper, until typed over. */
+const num = (v) => Number(String(v ?? '').replace(/[^\d.]/g, '')) || 0;
+const fixed = (n) => (n ? n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '');
+const EARNED = ['الراتب الأساسي', 'بدل المواصلات', 'المكافأة', 'العمل الإضافي', 'بدلات أخرى'];
+const TAKEN = ['السلف', 'الغياب', 'الضمان الاجتماعي', 'خصومات أخرى'];
+const sumOf = (v, keys) => keys.reduce((s, k) => s + num(v[k]), 0);
+const SUMS = [
+  ['مبلغ البند', (v) => fixed((num(v['الكمية'] ?? v['المدة'])) * num(v['سعر الوحدة']))],
+  ['المجموع الفرعي', (v) => fixed(num(v['مبلغ البند']))],
+  ['الإجمالي', (v) => fixed(num(v['المجموع الفرعي'] ?? v['مبلغ البند']))],
+  ['إجمالي العقد', (v) => fixed(num(v['القيمة الشهرية']) * 3)],
+  ['إجمالي الاستحقاقات', (v) => fixed(sumOf(v, EARNED))],
+  ['إجمالي الاقتطاعات', (v) => fixed(sumOf(v, TAKEN))],
+  ['صافي الراتب', (v) => fixed(Math.max(0, sumOf(v, EARNED) - sumOf(v, TAKEN)))],
+  ['المبلغ كتابةً', (v) => {
+    const total = num(v['صافي الراتب'] ?? v['الإجمالي']);
+    return total ? dinarsInWords(total) : '';
+  }]
+];
+/** A field that holds a date is picked from a calendar. */
+const isDateToken = (t) => t.startsWith('تاريخ') || t === 'من تاريخ';
 
 /** Placeholders the papers page knows how to fill, by where they come from. */
 const TOKENS = {
@@ -135,7 +168,7 @@ const TYPE_ICON = { text: 'type', shape: 'square', image: 'image', table: 'table
 
 function elLabel(e) {
   if (e.name) return e.name;
-  if (e.type === 'text') return (e.text || '').split('\n')[0].slice(0, 28) || 'نص';
+  if (e.type === 'text') return (e.text || '').replace(/\*\*/g, '').split('\n')[0].slice(0, 28) || 'نص';
   return TYPE_LABEL[e.type] || 'عنصر';
 }
 
@@ -154,9 +187,13 @@ function shapeSVG(e) {
     case 'ellipse':
       body = `<ellipse cx="${w / 2}" cy="${h / 2}" rx="${Math.max(0, w / 2 - sw / 2)}" ry="${Math.max(0, h / 2 - sw / 2)}" ${paint}/>`;
       break;
-    case 'line':
-      body = `<line x1="0" y1="${h / 2}" x2="${w}" y2="${h / 2}" stroke="${lineColor}" stroke-width="${Math.max(1, sw || 2)}" stroke-linecap="round"/>`;
+    case 'line': {
+      const lw = Math.max(1, sw || 2);
+      // Round caps would swallow a short dash, so a broken line has square ends.
+      const dash = e.dash === 'dot' ? ` stroke-dasharray="${lw * 2} ${lw * 2}"` : e.dash === 'dash' ? ` stroke-dasharray="${lw * 4} ${lw * 3}"` : '';
+      body = `<line x1="0" y1="${h / 2}" x2="${w}" y2="${h / 2}" stroke="${lineColor}" stroke-width="${lw}" stroke-linecap="${dash ? 'butt' : 'round'}"${dash}/>`;
       break;
+    }
     case 'arrow': {
       const lw = Math.max(1, sw || 3);
       const head = Math.min(w * 0.4, lw * 4 + 10);
@@ -197,23 +234,38 @@ function iconSVG(e) {
     stroke-width="${Number(e.sw) || 2}" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
 }
 
+/** Escaped text with **bold** runs made bold. */
+const rich = (text) => esc(text || '').replace(/\*\*(?=\S)([^\n]*?\S)\*\*/g, '<strong>$1</strong>');
+
 function textHTML(text, editor) {
-  const safe = esc(text || '');
+  const safe = rich(text);
   return editor ? safe.replace(/\{\{([^{}]{1,40}?)\}\}/g, '<span class="dz-token">{{$1}}</span>') : safe;
 }
 
 function tableHTML(e) {
   const rows = Array.isArray(e.rows) ? e.rows : [];
   const last = rows.length - 1;
-  return `<table class="dz-tbl" style="font-size:${e.fs}px;color:${attr(e.color)};text-align:${attr(e.align)};--b:${attr(e.border)}">
+  // "lines" is the look of the printed papers: rules under rows, no grid.
+  const lines = e.look === 'lines';
+  const widths = Array.isArray(e.cols) && e.cols.length === rows[0]?.length ? e.cols : null;
+  const vars = lines ? `;--py:${Number(e.py) || 0}px;line-height:${e.lh || 1.8}` : '';
+  return `<table class="dz-tbl${lines ? ' is-lines' : ''}" style="font-size:${e.fs}px;color:${attr(e.color)};text-align:${attr(e.align)};--b:${attr(e.border)}${vars}">
+    ${widths ? `<colgroup>${widths.map((w) => `<col style="width:${(Number(w) * 100).toFixed(2)}%">`).join('')}</colgroup>` : ''}
     ${rows.map((row, ri) => {
       const head = e.head && ri === 0;
       const foot = e.foot && ri === last && last > 0;
       const tag = head ? 'th' : 'td';
       const style = head ? `background:${attr(e.headBg)};color:${attr(e.headColor)}`
         : (e.zebra && !foot && ri % 2 === 0 ? 'background:rgba(0,0,0,.035)' : '');
-      return `<tr${foot ? ' class="is-foot"' : ''}>${row.map((cell, ci) =>
-        `<${tag} data-cell="${ri}:${ci}" style="${style}">${esc(cell)}</${tag}>`).join('')}</tr>`;
+      return `<tr${foot ? ' class="is-foot"' : ''}>${row.map((cell, ci) => {
+        let extra = '';
+        if (e.aligns?.[ci]) extra += `;text-align:${attr(e.aligns[ci])}`;
+        if (head && e.headFs) extra += `;font-size:${Number(e.headFs)}px`;
+        if (!head && e.rh) extra += `;height:${Number(e.rh)}px`;
+        // A figure reads left to right; a placeholder waiting for one does not.
+        const ltr = !head && e.dirs?.[ci] === 'ltr' && !String(cell).includes('{{') ? ' dir="ltr"' : '';
+        return `<${tag} data-cell="${ri}:${ci}"${ltr} style="${style}${extra}">${rich(cell)}</${tag}>`;
+      }).join('')}</tr>`;
     }).join('')}
   </table>`;
 }
@@ -235,7 +287,9 @@ export function elHTML(e, assets, { editor = false } = {}) {
       + `line-height:${e.lh};font-family:'${attr(e.ff || 'Cairo')}',Cairo,sans-serif;`
       + (e.bg ? `background:${attr(e.bg)};` : '') + (e.pad ? `padding:${e.pad}px;` : '')
       + (e.radius ? `border-radius:${e.radius}px;` : '') + (e.ls ? `letter-spacing:${e.ls}px;` : '')
-      + (e.underline ? 'text-decoration:underline;' : '');
+      + (e.underline ? 'text-decoration:underline;' : '')
+      + (e.nowrap ? 'white-space:pre;' : '')
+      + (e.dir === 'auto' ? 'unicode-bidi:plaintext;' : e.dir === 'ltr' ? 'direction:ltr;' : '');
     return `<div class="${cls}"${data} style="${style}"><div class="dz-text">${textHTML(e.text, editor)}</div></div>`;
   }
   if (e.type === 'shape') return `<div class="${cls}"${data} style="${box}">${shapeSVG(e)}</div>`;
@@ -254,7 +308,10 @@ export function elHTML(e, assets, { editor = false } = {}) {
 
 /** Replace {{placeholders}} in a copy of the pages. */
 function fillPages(pages, values) {
-  const sub = (s) => String(s ?? '').replace(TOKEN_RE, (m, key) => (key in values ? values[key] : m));
+  // Left empty inside a sentence it prints as a gap to write on; alone in its
+  // box (a line under a name, a table cell) it prints as nothing.
+  const sub = (s) => String(s ?? '').replace(TOKEN_RE, (m, key) => (key in values
+    ? values[key] || (String(s).trim() === m ? '' : '……………') : m));
   return clone(pages).map((p) => ({
     ...p,
     els: p.els.map((e) => {
@@ -620,6 +677,10 @@ async function gallery(container) {
         </div>
       </div>
 
+      <div class="fw-700">الأوراق الرسمية</div>
+      <div class="fs-xs text-muted mb-3">افتح أي ورقة وعدّل نصها وشكلها، ثم احفظها أو اعتمدها بدل الأصلية.</div>
+      <div class="dz-templates mb-5" id="dz-official">${officialTiles([])}</div>
+
       <div class="fw-700 mb-3">ابدأ من قالب</div>
       <div class="dz-templates mb-5">
         ${Object.entries(TEMPLATES).map(([key, t]) => `
@@ -674,6 +735,7 @@ async function gallery(container) {
   }
 
   function paint() {
+    container.querySelector('#dz-official').innerHTML = officialTiles(designs);
     const list = designs.filter((d) => filter === 'all' || (filter === 'mine' ? d.createdBy === session.uid : d.official));
     host.innerHTML = list.length ? list.map(card).join('')
       : emptyState({ icon: 'pen-tool', title: 'لا تصاميم بعد', text: 'ابدأ من قالب أعلاه أو من «تصميم جديد».' });
@@ -738,6 +800,28 @@ async function gallery(container) {
   return null;
 }
 
+/**
+ * One tile per built-in paper. It opens the approved copy if there is one,
+ * else the copy being worked on, else a fresh one made from the original.
+ */
+function officialTiles(designs) {
+  return REPLACEABLE.map(([key, label, icon]) => {
+    const adopted = designs.find((d) => d.official && d.officialFor === key);
+    const draft = adopted ? null : designs.find((d) => !d.official && d.basedOn === key && d.createdBy === session.uid);
+    const open = adopted || draft;
+    const fresh = `#/designer/new?paper=${key}`;
+    return `
+      <div class="dz-tpl dz-tpl--paper">
+        <a class="dz-tpl__main" href="${open ? `#/designer/${attr(open.id)}` : fresh}">
+          <span class="dz-tpl__art">${open?.thumb ? `<img src="${attr(open.thumb)}" alt="">` : `<i data-lucide="${icon}"></i>`}</span>
+          <span class="dz-tpl__name">${esc(label)}</span>
+          <span class="dz-tpl__size">${adopted ? 'معدّلة ومعتمدة' : draft ? 'تعديلك المحفوظ' : 'النسخة الأصلية'}</span>
+        </a>
+        ${open ? `<a class="dz-tpl__fresh" href="${fresh}">نسخة جديدة من الأصل</a>` : ''}
+      </div>`;
+  }).join('');
+}
+
 async function loadAssets(id) {
   const list = await getMany(query(col('designs', id, 'assets'), limit(80))).catch(() => []);
   return new Map(list.map((a) => [a.id, a.data]));
@@ -752,7 +836,7 @@ async function copyDesign(d) {
   }
   await setDoc(target, {
     title: `${full.title || 'تصميم'} (نسخة)`, size: full.size || 'a4', content: full.content,
-    pageCount: full.pageCount || 1, thumb: full.thumb || null,
+    pageCount: full.pageCount || 1, thumb: full.thumb || null, basedOn: full.basedOn || null,
     createdBy: session.uid, createdByName: session.displayName, createdAt: ts(),
     updatedAt: ts(), updatedBy: session.uid, updatedByName: session.displayName,
     official: false, officialFor: null, review: null
@@ -867,7 +951,8 @@ export async function openOfficialPaper(designId, { original = null } = {}) {
               </select></label>` : ''}
           ${tokens.length ? tokens.map((t, i) => `
             <label class="field"><span class="field__label">${esc(t)}</span>
-              <input class="input" data-token="${attr(t)}" id="of-t${i}" value="${attr(known[t] ?? '')}"></label>`).join('')
+              <input class="input" data-token="${attr(t)}" id="of-t${i}"
+                ${isDateToken(t) ? 'type="date"' : `value="${attr(known[t] ?? '')}"`}></label>`).join('')
             : '<p class="text-muted fs-sm">لا حقول متغيرة في هذا المستند — جاهز للطباعة.</p>'}
         </div>
       </div>`,
@@ -886,8 +971,24 @@ export async function openOfficialPaper(designId, { original = null } = {}) {
         fillFrom(knownValues({ client: clients.find((c) => c.id === e.target.value) })));
       api.$('#of-employee')?.addEventListener('change', (e) =>
         fillFrom(knownValues({ employee: people.find((u) => u.id === e.target.value) })));
+      // A pay line left empty is signed as zero, as on the printed receipt.
       const values = () => Object.fromEntries([...api.root.querySelectorAll('[data-token]')]
-        .map((input) => [input.dataset.token, input.value.trim()]));
+        .map((input) => {
+          const t = input.dataset.token;
+          if (input.type === 'date') return [t, input.value ? formatDate(input.value) : ''];
+          if (EARNED.includes(t) || TAKEN.includes(t)) return [t, fixed(num(input.value)) || '0.00'];
+          return [t, input.value.trim()];
+        }));
+      // Totals, the net and its words follow the figures; a field typed into
+      // keeps what was typed.
+      api.$('.dz-fill__form')?.addEventListener('input', (e) => {
+        if (!e.target.dataset.token) return;
+        e.target.dataset.typed = e.target.value ? '1' : '';
+        for (const [token, work] of SUMS) {
+          const input = api.root.querySelector(`[data-token="${token}"]`);
+          if (input && !input.dataset.typed) input.value = work(values());
+        }
+      });
       const run = async (mode, btn) => {
         setBusy(btn, true);
         try {
@@ -940,10 +1041,23 @@ async function editor(container, routeId, ctx) {
     }
     Object.assign(meta, {
       title: d.title || meta.title, size: d.size || 'a4', official: !!d.official, officialFor: d.officialFor || null,
-      review: d.review || null, createdBy: d.createdBy, thumb: d.thumb || null
+      review: d.review || null, createdBy: d.createdBy, thumb: d.thumb || null, basedOn: d.basedOn || null
     });
     pages = parseContent(d.content);
     assets = await loadAssets(docId);
+  } else if (REPLACEABLE.some(([k]) => k === ctx?.query?.paper)) {
+    const [key, label] = REPLACEABLE.find(([k]) => k === ctx.query.paper);
+    container.innerHTML = '<div class="page__inner"><div class="skeleton" style="height:60vh;border-radius:24px"></div></div>';
+    try {
+      const { buildPaperPages } = await import('./designer-papers.js');
+      pages = await buildPaperPages(key, { T, S, I, TB, group, blankPage });
+      meta.title = label;
+      meta.basedOn = key;
+    } catch (err) {
+      reportError(err, 'designer paper');
+      pages = [blankPage()];
+    }
+    if (!container.isConnected) return () => shell?.classList.remove('is-designer');
   } else {
     const tpl = TEMPLATES[ctx?.query?.t] || TEMPLATES.blank;
     meta.size = ctx?.query?.size === 'a4l' ? 'a4l' : tpl.size;
@@ -1139,7 +1253,7 @@ async function editor(container, routeId, ctx) {
       if (!st.exists) {
         await setDoc(ref('designs', docId), {
           ...data, createdBy: session.uid, createdByName: session.displayName, createdAt: ts(),
-          official: false, officialFor: null, review: null
+          official: false, officialFor: null, review: null, basedOn: meta.basedOn || null
         });
         st.exists = true;
         if (location.hash.startsWith('#/designer/new')) history.replaceState(null, '', `#/designer/${docId}`);
@@ -1168,7 +1282,7 @@ async function editor(container, routeId, ctx) {
       const thumb = await thumbnail(pages[0], size(), assets).catch(() => null);
       await setDoc(target, {
         title: `${q('#dz-title').value.trim() || meta.title} (نسخة)`, size: meta.size,
-        content: JSON.stringify({ v: 1, pages }), pageCount: pages.length, thumb,
+        content: JSON.stringify({ v: 1, pages }), pageCount: pages.length, thumb, basedOn: meta.basedOn || null,
         createdBy: session.uid, createdByName: session.displayName, createdAt: ts(),
         updatedAt: ts(), updatedBy: session.uid, updatedByName: session.displayName,
         official: false, officialFor: null, review: null
@@ -1744,6 +1858,7 @@ async function editor(container, routeId, ctx) {
     const [ri, ci] = cell.dataset.cell.split(':').map(Number);
     st.editing = e.id;
     $ctx.hidden = true;
+    cell.textContent = e.rows[ri][ci];
     try { cell.contentEditable = 'plaintext-only'; } catch { cell.contentEditable = 'true'; }
     if (cell.contentEditable !== 'plaintext-only') cell.contentEditable = 'true';
     cell.focus();
@@ -2518,7 +2633,8 @@ async function editor(container, routeId, ctx) {
       `<div class="dz-grid2">${field('س (X)', num('x', e.x))}${field('ص (Y)', num('y', e.y))}${field('العرض', num('w', e.w, { min: 4 }))}${e.type === 'text' || e.type === 'table' ? '' : field('الارتفاع', num('h', e.h, { min: 4 }))}${field('الدوران°', num('r', e.r, { min: -360, max: 360 }))}${field('الشفافية %', num('o', Math.round((e.o ?? 1) * 100), { min: 0, max: 100, step: 5 }))}</div>`
     ];
     if (e.type === 'text') {
-      parts.push(`<textarea class="input dz-textarea" data-p="text" rows="4">${esc(e.text)}</textarea>`);
+      parts.push(`<textarea class="input dz-textarea" data-p="text" rows="4">${esc(e.text)}</textarea>
+        <p class="dz-hint">ضع الكلمة بين نجمتين **هكذا** لتظهر غامقة.</p>`);
       parts.push(`<div class="dz-grid2">
         ${field('الخط', `<select class="select" data-p="ff">${FONTS.map((f) => `<option${f === e.ff ? ' selected' : ''}>${f}</option>`).join('')}</select>`)}
         ${field('الوزن', `<select class="select" data-p="fw">${WEIGHTS.map(([v, l]) => `<option value="${v}"${Number(e.fw) === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}
@@ -2675,7 +2791,7 @@ async function editor(container, routeId, ctx) {
     if (st.editing) finishEditing();
     const tokens = tokensOf(pages);
     const approver = canAdopt();
-    const current = meta.officialFor || meta.review?.replaces || '';
+    const current = meta.officialFor || meta.review?.replaces || (meta.official ? '' : meta.basedOn) || '';
     openModal({
       title: approver ? 'اعتماد كمستند رسمي' : 'إرسال التصميم للاعتماد',
       subtitle: approver ? 'يظهر المستند المعتمد في صفحة الأوراق الرسمية لكل من يصدر الأوراق.'
@@ -2692,6 +2808,7 @@ async function editor(container, routeId, ctx) {
         <label class="field mt-3" id="ad-replace-wrap"><span class="field__label">المستند الذي يحلّ محله</span>
           <select class="select" id="ad-replace">${REPLACEABLE.map(([k, l]) => `<option value="${k}"${k === current ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>
           <span class="fs-xs text-muted">يبقى النموذج الأصلي متاحاً من نافذة المستند باسم «النموذج الأصلي».</span></label>
+        <div class="security-note mt-3" id="ad-warn" hidden><i data-lucide="info"></i><div></div></div>
         <div class="dz-adopt-tokens mt-3">
           ${tokens.length ? `<div class="fs-sm fw-700 mb-2">حقول تُطلب عند الإصدار:</div>
             <div class="dz-menu__chips">${tokens.map((t) => `<span class="dz-chip">{{${esc(t)}}}</span>`).join('')}</div>`
@@ -2703,8 +2820,16 @@ async function editor(container, routeId, ctx) {
         <span style="flex:1"></span>
         <button class="btn btn--primary" id="ad-go" type="button"><i data-lucide="stamp"></i> ${approver ? 'اعتماد' : 'إرسال للاعتماد'}</button>`,
       onMount(api) {
-        const sync = () => { api.$('#ad-replace-wrap').hidden = api.root.querySelector('[name="ad-mode"]:checked').value !== 'replace'; };
+        const sync = () => {
+          const replacing = api.root.querySelector('[name="ad-mode"]:checked').value === 'replace';
+          api.$('#ad-replace-wrap').hidden = !replacing;
+          const note = replacing ? ORIGINAL_DOES[api.$('#ad-replace').value] : '';
+          api.$('#ad-warn').hidden = !note;
+          api.$('#ad-warn div').textContent = note || '';
+        };
         api.root.querySelectorAll('[name="ad-mode"]').forEach((r) => r.addEventListener('change', sync));
+        api.$('#ad-replace').addEventListener('change', sync);
+        refreshIcons(api.root);
         sync();
         api.$('#ad-go').addEventListener('click', async (ev) => {
           const btn = ev.currentTarget;

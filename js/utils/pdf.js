@@ -1505,16 +1505,24 @@ async function ensureLibs() {
  * Blocks are measured one at a time, in order, because moving one moves every
  * block after it.
  */
-function paginate(sheetEl) {
+export function paginate(sheetEl) {
   const PAGE = pageOf(sheetEl).height;
   // The same margin at the head of a continuation page and at its foot, so
   // every break leaves equal space on either side of it.
   const TOP = 44;
   const BOTTOM = 44;
   const USABLE = PAGE - TOP - BOTTOM;
+  // A sheet that already fits on one page has nothing to cut. Moving its
+  // footer up to the margin must not be what spills it onto a second page,
+  // which is what happened to a full one-page quotation.
+  const onePage = sheetEl.scrollHeight <= PAGE + 16;
   // The last page's foot keeps that same margin.
   const footer = sheetEl.querySelector('.doc-sheet__footer');
   if (footer) footer.style.paddingBottom = `${BOTTOM}px`;
+  if (onePage) {
+    if (footer && sheetEl.scrollHeight > PAGE + 16) footer.style.paddingBottom = '';
+    return;
+  }
 
   const atoms = sheetEl.querySelectorAll([
     '.doc-lead', '.doc-clause', '.doc-section__title', '.doc-box', '.doc-row',
