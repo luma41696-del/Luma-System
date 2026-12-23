@@ -82,6 +82,19 @@ export function departmentOfTask(task = {}) {
   return task.department || WORK_TYPES[task.workType]?.dept || null;
 }
 
+/**
+ * Work that is ready to go out once it is finished: a design or a video edit.
+ * Finishing it opens a publish task for the accounts department (see
+ * functions/publishing/handoff.js, which reads a task the same way). A task
+ * with no kind of its own goes by its department; a personal one stays
+ * personal.
+ */
+export function publishesAfter(task = {}) {
+  if (task.isPersonal) return false;
+  if (['design', 'video'].includes(task.workType)) return true;
+  return (!task.workType || task.workType === 'other') && ['design', 'editing'].includes(task.department);
+}
+
 /** Where a publish can go out. Stored as keys on the task. */
 export const PLATFORMS = {
   instagram: { ar: 'إنستغرام', icon: 'instagram' },

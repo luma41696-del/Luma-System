@@ -143,6 +143,10 @@ exports.nightlyMaintenance = notifications.nightlyMaintenance;
 const shoots = require('./shoots');
 exports.syncShoots = shoots.syncShoots;
 
+/* ------------------------------------------- finished work to publishing */
+const publishing = require('./publishing');
+exports.handToPublishing = publishing.handToPublishing;
+
 /* ------------------------------------------------- documents & requests */
 const documents = require('./pdf');
 

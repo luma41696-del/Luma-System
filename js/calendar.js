@@ -23,7 +23,7 @@ import { toastSuccess, toastError, reportError } from './utils/toast.js';
 import { openModal, confirmDialog } from './utils/modal.js';
 import {
   col, ref, query, where, orderBy, limit, onSnapshot, addDoc, updateDoc, deleteDoc,
-  getDirectory, getMany, ts
+  getDirectory, getMany, countOf, ts
 } from './utils/api.js';
 import {
   AR_MONTHS, AR_DAYS, AR_DAYS_SHORT, formatDate, formatTime, formatDateTime,
@@ -274,10 +274,47 @@ export async function render(container, ctx) {
 
   /* --------------------------------------------------------------- data */
   const taskQuery = canSeeAll ? allTasksQuery() : myTasksQuery(session.uid);
+  let liveTasks = [];
+  const olderTasks = new Map();
+  const wholeMonths = new Set();
+  const mergeTasks = () => {
+    const live = new Set(liveTasks.map((t) => t.id));
+    tasks = [...liveTasks, ...[...olderTasks.values()].filter((t) => !live.has(t.id))]
+      .filter((t) => !t.deleted && t.dueAt);
+  };
   unsubs.push(watchTasks(taskQuery, (rows) => {
-    tasks = rows.filter((t) => !t.deleted && t.dueAt);
+    liveTasks = rows;
+    mergeTasks();
     paint();
   }));
+
+  /**
+   * The live list stops at the newest few hundred tasks, so a month further
+   * back would be missing some without a word. Count what the month really
+   * has, and only when that is more than what is here, fetch it.
+   */
+  async function completeMonth() {
+    const key = dayKey(startOfMonth(cursor));
+    if (!liveTasks.length || wholeMonths.has(key)) return;
+    wholeMonths.add(key);
+    // With the days of the months around it that share its weeks.
+    const from = addDays(startOfMonth(cursor), -6);
+    const to = endOfDay(new Date(cursor.getFullYear(), cursor.getMonth() + 1, 6));
+    const month = query(col('tasks'),
+      ...(canSeeAll ? [] : [where('assignees', 'array-contains', session.uid)]),
+      where('dueAt', '>=', from), where('dueAt', '<=', to));
+    try {
+      const here = [...new Map([...olderTasks.values(), ...liveTasks].map((t) => [t.id, t])).values()]
+        .filter((t) => t.dueAt && toDate(t.dueAt) >= from && toDate(t.dueAt) <= to).length;
+      if (await countOf(month) <= here) return;
+      (await getMany(month)).forEach((t) => olderTasks.set(t.id, t));
+      mergeTasks();
+      if ($('#cal-body')) paint();
+    } catch (err) {
+      wholeMonths.delete(key);
+      console.warn('[luma] older tasks', err.code || err.message);
+    }
+  }
 
   // Security Rules answer a list query only when it asks for nothing the
   // viewer may not read. Whoever runs the team may read every event; anyone
@@ -325,8 +362,9 @@ export async function render(container, ctx) {
         taskOfEvent.set(task.eventId, task);
         continue;
       }
-      // Its booking was deleted, which is what cancelled it.
-      if (task.eventId && task.status === 'cancelled') continue;
+      // Cancelled by what it came from: its booking was deleted, or the design
+      // it was to publish was reopened.
+      if ((task.eventId || task.recalledAt) && task.status === 'cancelled') continue;
       if (filters.employee !== 'all' && !(task.assignees || []).includes(filters.employee)) continue;
       if (filters.client !== 'all' && task.clientId !== filters.client) continue;
       all.push({
@@ -463,6 +501,7 @@ export async function render(container, ctx) {
 
   function paint() {
     dropViewBindings();
+    completeMonth();
     const pool = collect().filter((e) => e.at).sort(shootsFirst);
     const items = department === 'all' ? pool
       : pool.filter((e) => departmentsOfItem(e, people).includes(department));
@@ -542,25 +581,25 @@ export async function render(container, ctx) {
         ${AR_DAYS_SHORT.map((d) => `<div class="cal-month__dow">${esc(d)}</div>`).join('')}
         ${cells.map((cell) => {
           const key = dayKey(cell.date);
-          const dayEvents = (byDay[key] || []).slice(0, 3);
-          const extra = (byDay[key] || []).length - dayEvents.length;
+          const dayEvents = byDay[key] || [];
           return `
             <div class="cal-cell${cell.muted ? ' is-muted' : ''}${isToday(cell.date) ? ' is-today' : ''}"
                  data-date="${key}">
-              <span class="cal-cell__num num">${cell.day}</span>
+              ${dayEvents.length
+                ? `<button type="button" class="cal-cell__num num" data-day-list="${key}" title="قائمة اليوم">${cell.day}</button>`
+                : `<span class="cal-cell__num num">${cell.day}</span>`}
               ${dayEvents.map((e) => eventChip(e)).join('')}
-              ${extra > 0 ? `<button type="button" class="cal-more" data-more="${key}">+${extra} أخرى</button>` : ''}
             </div>`;
         }).join('')}
       </div>`;
 
     enableDrop(host, items);
     bindView(on(host, 'dblclick', '.cal-cell', (e, cell) => {
-      if (e.target.closest('[data-more]')) return;
+      if (e.target.closest('[data-day-list], [data-event]')) return;
       openEventModal({ date: new Date(cell.dataset.date) });
     }));
-    bindView(on(host, 'click', '[data-more]', (e, btn) => {
-      openDayList(btn.dataset.more, byDay[btn.dataset.more] || []);
+    bindView(on(host, 'click', '[data-day-list]', (e, btn) => {
+      openDayList(btn.dataset.dayList, byDay[btn.dataset.dayList] || []);
     }));
   }
 
@@ -581,10 +620,9 @@ export async function render(container, ctx) {
             <div class="num" style="font-size:var(--fs-lg)">${d.getDate()}</div>
           </div>`).join('')}
         <div class="cal-week__time cal-week__time--day">خلال اليوم</div>
-        ${outside.map((list, i) => `
+        ${outside.map((list) => `
           <div class="cal-week__day">
-            ${list.slice(0, 4).map((e) => eventChip(e)).join('')}
-            ${list.length > 4 ? `<button type="button" class="cal-more" data-more="${i}">+${list.length - 4} أخرى</button>` : ''}
+            ${list.map((e) => eventChip(e)).join('')}
           </div>`).join('')}
         ${hours.map((hour) => `
           <div class="cal-week__time num">${String(hour).padStart(2, '0')}:00</div>
@@ -597,10 +635,6 @@ export async function render(container, ctx) {
           }).join('')}`).join('')}
       </div>`;
 
-    bindView(on(host, 'click', '[data-more]', (e, btn) => {
-      const i = Number(btn.dataset.more);
-      openDayList(dayKey(days[i]), outside[i]);
-    }));
     bindView(on(host, 'dblclick', '.cal-week__slot',
       (e, slot) => openEventModal({ date: new Date(slot.dataset.slot) })));
   }

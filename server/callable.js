@@ -54,7 +54,9 @@ const modules = [
   // notification fan-out they would have done.
   require('../functions/notifications/dispatch'),
   // Likewise: a shoot booked on the calendar becomes a task on its day.
-  require('../functions/shoots')
+  require('../functions/shoots'),
+  // And a finished design or edit becomes a publish task for the accounts team.
+  require('../functions/publishing')
 ];
 
 /** name -> onCall handler */

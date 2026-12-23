@@ -23,7 +23,7 @@ import {
   TASK_STATUSES, PRIORITIES, WORK_TYPES, TASK_TYPE_ORDER, PLATFORMS, BOARD_COLUMNS, summarize,
   sortTasks, filterTasks, isOverdue, isOpen, progressOf, statusLabel, priorityLabel, myTasksQuery,
   allTasksQuery, birthFields, typeOf, departmentOfTask,
-  watchTasks, workersOf, recordsOutput
+  watchTasks, workersOf, recordsOutput, publishesAfter
 } from './utils/task-model.js';
 import {
   formatDate, formatTime, formatDateTime, formatDuration, timeAgo, toMillis, toDateTimeInput,
@@ -1244,6 +1244,9 @@ async function paintDetail(root, task, unsubs) {
   const isAssignee = (task.assignees || []).includes(session.uid);
   const canEdit = can(session.claims, 'tasks.editAll') || task.createdBy === session.uid;
   const canWork = canEdit || isAssignee;
+  // Whether a link to the other half of the work (made / published) would open.
+  const seesAll = can(session.claims, 'tasks.editAll') || can(session.claims, 'dashboard.viewCompany')
+    || task.createdBy === session.uid;
   // Whoever recorded the finish on someone else's behalf.
   const recorder = task.completedRecordedBy && task.completedRecordedBy !== task.completedBy
     ? await getUsers([task.completedRecordedBy]).then((r) => r[0]).catch(() => null)
@@ -1347,6 +1350,13 @@ async function paintDetail(root, task, unsubs) {
           ${task.workType === 'web' && task.published ? `
           <div class="kv"><span class="kv__k">منتجات نُشرت على الموقع</span><span class="kv__v num">${task.published.products || 0}</span></div>
           <div class="kv"><span class="kv__k">أعمال تطوير الموقع</span><span class="kv__v num">${task.published.webDev || 0}</span></div>` : ''}
+          ${task.sourceTaskId ? `
+          <div class="kv"><span class="kv__k">${task.sourceKind === 'video' ? 'المونتاج' : 'التصميم'}</span><span class="kv__v">
+            ${esc(task.sourceByName || 'منتهٍ')}${seesAll
+              ? ` · <a href="#/tasks/${attr(task.sourceTaskId)}">فتح المهمة</a>` : ''}</span></div>` : ''}
+          ${task.status === 'completed' && task.publishTaskId ? `
+          <div class="kv"><span class="kv__k">النشر</span><span class="kv__v">انتقلت إلى قسم النشر${seesAll
+            ? ` · <a href="#/tasks/${attr(task.publishTaskId)}">فتح المهمة</a>` : ''}</span></div>` : ''}
           ${task.workType === 'publish' ? `
           <div class="kv"><span class="kv__k">المنصات</span><span class="kv__v">${esc(
             (task.platforms || []).map((k) => PLATFORMS[k]?.ar || k).join('، ') || '—')}</span></div>
@@ -1406,6 +1416,11 @@ async function paintDetail(root, task, unsubs) {
             ${task.status !== 'completed'
               ? '<button class="btn btn--success btn--block" data-quick="completed"><i data-lucide="check"></i> إنهاء المهمة</button>'
               : '<button class="btn btn--secondary btn--block" data-quick="inprogress"><i data-lucide="rotate-ccw"></i> إعادة فتح</button>'}
+            ${publishesAfter(task) && task.status !== 'completed' && task.status !== 'cancelled' ? `
+              <div class="field__hint">بعد الإنهاء تنتقل المهمة تلقائياً إلى قسم النشر.</div>` : ''}
+            ${publishesAfter(task) && task.status === 'completed' && !task.publishTaskId ? `
+              <button class="btn btn--secondary btn--block" id="to-publishing">
+                <i data-lucide="send"></i> نقل إلى قسم النشر</button>` : ''}
             ${!task.isPersonal ? `
               <button class="btn btn--secondary btn--block" id="done-by-other">
                 <i data-lucide="user-check"></i>
@@ -1459,6 +1474,14 @@ async function paintDetail(root, task, unsubs) {
   // finished in their name (who recorded it is kept alongside).
   $('#done-by-other', root)?.addEventListener('click', (e) => pickCompleter(e.currentTarget, task));
 
+  // For work finished before this existed, or when the hand-over failed.
+  $('#to-publishing', root)?.addEventListener('click', async (e) => {
+    const button = e.currentTarget;
+    button.classList.add('is-loading');
+    await handToPublishing(task.id);
+    button.classList.remove('is-loading');
+  });
+
   /* --------------------------------------------------------- checklist */
   paintChecklist(task, canWork);
   $('#add-check')?.addEventListener('click', async () => {
@@ -1483,6 +1506,7 @@ async function paintDetail(root, task, unsubs) {
         updatedAt: ts()
       });
       await logActivity(task.id, 'attachment', `أضاف الملف ${file.name}`);
+      if (task.status === 'completed' && task.publishTaskId) handToPublishing(task.id);
       toastSuccess('تم رفع الملف.');
     } catch (err) { reportError(err, 'upload'); }
   });
@@ -1677,7 +1701,8 @@ async function paintDetail(root, task, unsubs) {
       const file = files[index];
       if (!(await confirmDialog({ title: 'حذف المرفق', message: `حذف «${esc(file.name)}»؟`, danger: true }))) return;
       try {
-        await deleteFile(file.path);
+        // A file the publishers were given too is only taken off this list.
+        if (!file.shared && !taskDoc.publishTaskId) await deleteFile(file.path);
         await updateDoc(ref('tasks', taskDoc.id), {
           attachments: files.filter((_, i) => i !== index), updatedAt: ts()
         });
@@ -1703,6 +1728,9 @@ async function paintDetail(root, task, unsubs) {
  * `completedBy` ({id, displayName}) finishes it in someone else's name — the
  * colleague who actually did the work. The person recording it is kept in
  * `completedRecordedBy`, and is not counted as having worked on it.
+ *
+ * A finished design or video edit goes on to the accounts department to be
+ * published, and comes back from them if it is reopened.
  *
  * @returns {Promise<boolean>} false when nothing was changed
  */
@@ -1744,7 +1772,32 @@ export async function changeStatus(taskId, status, task = null, { published = nu
   } else {
     await logActivity(taskId, 'status', `غيّر الحالة إلى «${statusLabel(status)}»`);
   }
+
+  // Not waited for: the status is saved, and what follows says so itself.
+  const reopening = status !== 'completed' && task?.status === 'completed';
+  if ((finishing || reopening) && (!task || publishesAfter(task))) handToPublishing(taskId);
   return true;
+}
+
+/**
+ * Have the server make the publish task agree with a piece of finished (or
+ * reopened) work. Says what happened, and never throws: the work itself is
+ * already saved.
+ */
+async function handToPublishing(taskId) {
+  try {
+    const { outcome, people } = await callFn('handToPublishing', { taskId });
+    if (outcome === 'handed') {
+      toastSuccess(people
+        ? 'انتقلت المهمة إلى قسم النشر (إدارة الحسابات).'
+        : 'أُنشئت مهمة النشر، لكن لا يوجد موظفون في قسم إدارة الحسابات لإسنادها إليهم.');
+    } else if (outcome === 'recalled') {
+      toastSuccess('سُحبت مهمة النشر إلى أن تُنهى المهمة من جديد.');
+    }
+  } catch (err) {
+    console.warn('[luma] not handed to publishing', err);
+    toastError('حُفظت المهمة، لكن تعذّر نقلها إلى قسم النشر. افتح المهمة واضغط «نقل إلى قسم النشر».');
+  }
 }
 
 /**
@@ -2268,8 +2321,12 @@ export async function openTaskModal({ task = null, personal = false, clientId = 
         button.classList.add('is-loading');
         try {
           if (isEdit) {
-            await updateDoc(ref('tasks', task.id), payload);
+            // A status changed here goes the way every status change does, so
+            // finishing from the form is dated, credited and handed on too.
+            const { status, ...details } = payload;
+            await updateDoc(ref('tasks', task.id), details);
             await logActivity(task.id, 'edit', 'عدّل تفاصيل المهمة');
+            if (status !== task.status) await changeStatus(task.id, status, { ...task, ...details });
             toastSuccess('تم حفظ التعديلات.');
           } else {
             await createTask(payload);

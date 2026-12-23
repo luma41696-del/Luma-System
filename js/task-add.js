@@ -527,9 +527,10 @@ export function askPublishCounts(task) {
   return new Promise((resolve) => {
     let settled = false;
     const finish = (value) => { if (!settled) { settled = true; resolve(value); } };
-    const prev = task?.published || {};
+    const prev = task?.published || task?.expected || {};
 
-    // Start on what was recorded before (a reopened task), else the first kind.
+    // Start on what was recorded before (a reopened task) or what the finished
+    // design or edit said it holds, else the first kind.
     const kinds = new Set(form.kinds
       .filter((k) => k.fields.some((f) => Number(prev[f.key]) > 0))
       .map((k) => k.key));

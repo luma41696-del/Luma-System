@@ -1148,9 +1148,9 @@ html[dir="rtl"] .week-task.is-owned.is-late { box-shadow: inset -3px 0 0 var(--d
 .cal-event__title {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: break-word;
+  line-height: 1.45;
 }
 .cal-faces { flex: none; display: inline-flex; }
 .cal-faces .avatar-stack__more { position: relative; }
@@ -1282,8 +1282,15 @@ html[dir="rtl"] .week-task.is-owned.is-late { box-shadow: inset -3px 0 0 var(--d
 .shoot-card__meta svg { width: 13px; height: 13px; flex: none; }
 .shoot-card__meta .num + svg { margin-inline-start: 6px; }
 
+/* A day shows everything in it, however tall that makes its row. The number
+   opens the same things as a list. */
+button.cal-cell__num { cursor: pointer; border-radius: 6px; }
+button.cal-cell__num:hover { color: var(--text-primary); background: var(--bg-active); }
+.cal-cell { min-width: 0; }
+.cal-week__time, .cal-week__slot { height: auto; min-height: 56px; }
+
 /* The week's row for what has no hour in the grid. */
-.cal-week__time--day { height: auto; font-weight: 700; }
+.cal-week__time--day { font-weight: 700; }
 .cal-week__day {
   display: flex;
   flex-direction: column;
@@ -1326,30 +1333,27 @@ html[dir="rtl"] .week-task.is-owned.is-late { box-shadow: inset -3px 0 0 var(--d
 }
 .task-chip__place { max-width: 130px; }
 
+/* Narrow days: the name takes a line of its own under the icon and faces. */
+@media (max-width: 1100px) {
+  .cal-month .cal-event { flex-wrap: wrap; justify-content: space-between; }
+  .cal-month .cal-event__title { order: 3; flex: 1 0 100%; }
+}
+
 @media (max-width: 640px) {
+  .cal-week { grid-template-columns: 46px repeat(7, minmax(124px, 1fr)); }
   .cal-filters { width: 100%; }
   .cal-filters .select { flex: 1 1 130px; min-width: 0; max-width: none; }
   .ev-types { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .shoot-card { flex-basis: 82%; }
-  /* A day is 45px wide here: the icon says what it is, the face says whose. */
-  .cal-month .cal-event { gap: 3px; }
+  /* A day is 45px wide here: the icon says what it is, the face says whose,
+     and the names are in the day's list. */
+  .cal-month .cal-event { gap: 3px; flex-wrap: nowrap; }
+  .cal-month .cal-event__title { display: none; }
   .cal-month .cal-event__icon { width: 11px; height: 11px; }
   .cal-month .cal-faces .avatar { width: 14px; height: 14px; font-size: 6px; }
   .cal-month .cal-faces .avatar:nth-child(n+2),
   .cal-month .cal-faces .avatar-stack__more { display: none; }
 }
-
-/* "+N أخرى" under a month cell: opens the whole day. */
-.cal-more {
-  align-self: flex-start;
-  padding: 2px 6px;
-  border-radius: 6px;
-  font-size: var(--fs-2xs);
-  font-weight: 700;
-  color: var(--text-muted);
-  cursor: pointer;
-}
-.cal-more:hover { color: var(--text-primary); background: var(--bg-hover); }
 
 /* The day's list in its dialog. */
 .day-list { display: flex; flex-direction: column; gap: 6px; }

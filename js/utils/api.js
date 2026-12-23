@@ -9,7 +9,8 @@ import { httpsCallable } from 'https://www.gstatic.com/firebasejs/12.17.0/fireba
 import {
   collection, doc, getDoc, getDocs, query, where, limit as qLimit,
   orderBy, serverTimestamp, addDoc, updateDoc, setDoc, deleteDoc,
-  onSnapshot, startAfter, documentId, arrayUnion, deleteField, writeBatch as fsWriteBatch
+  onSnapshot, startAfter, documentId, arrayUnion, deleteField, writeBatch as fsWriteBatch,
+  getCountFromServer
 } from 'https://www.gstatic.com/firebasejs/12.17.0/firebase-firestore.js';
 
 const cache = new Map();
@@ -136,6 +137,11 @@ export function snapToArray(snapshot) {
 
 export async function getMany(q) {
   return snapToArray(await getDocs(q));
+}
+
+/** How many documents a query matches, for the price of one read. */
+export async function countOf(q) {
+  return (await getCountFromServer(q)).data().count;
 }
 
 /**
