@@ -26,11 +26,11 @@ import {
   watchTasks, workersOf, recordsOutput
 } from './utils/task-model.js';
 import {
-  formatDate, formatDateTime, formatDuration, timeAgo, toMillis, toDateTimeInput,
+  formatDate, formatTime, formatDateTime, formatDuration, timeAgo, toMillis, toDateTimeInput,
   toDateTimeValue, formatBytes,
   dayKey, startOfWeek, addDays, AR_DAYS, AR_DAYS_SHORT, pluralAr
 } from './utils/format.js';
-import { sanitizeText, sanitizeMultiline, renderMessageBody } from './utils/sanitize.js';
+import { sanitizeText, sanitizeMultiline, renderMessageBody, extractFirstLink } from './utils/sanitize.js';
 import { uploadFile, pickFiles, paths, deleteFile } from './utils/upload.js';
 import { uploadsEnabled, UPLOADS_DISABLED_MSG } from './features.js';
 import { createPagedFeed, mountLoadMore } from './utils/paging.js';
@@ -556,6 +556,7 @@ function taskCard(task, people, clientsById = {}) {
         ${task.dueAt ? `<span class="task-chip${overdue ? ' task-chip--danger' : ''}">
           <i data-lucide="calendar" class="icon-sm"></i> ${esc(formatDate(task.dueAt, { short: true }))}
         </span>` : ''}
+        ${shootChips(task)}
         ${task.priority && task.priority !== 'medium' ? `<span class="task-chip task-chip--priority">
           <span class="task-chip__dot"></span> ${esc(priorityLabel(task.priority))}
         </span>` : ''}
@@ -584,6 +585,16 @@ function taskCard(task, people, clientsById = {}) {
         <span class="fs-2xs text-muted">${esc(timeAgo(task.updatedAt || task.createdAt))}</span>
       </div>
     </article>`;
+}
+
+/** A booked shoot's hour and place, on its card: what the crew needs first. */
+function shootChips(task) {
+  if (!task.shootAt) return '';
+  const place = extractFirstLink(task.location) ? 'الموقع على الخريطة' : task.location;
+  return `
+    <span class="task-chip"><i data-lucide="clock" class="icon-sm"></i> ${esc(formatTime(task.shootAt))}</span>
+    ${place ? `<span class="task-chip" title="${attr(place)}"><i data-lucide="map-pin" class="icon-sm"></i>
+      <span class="truncate task-chip__place">${esc(place)}</span></span>` : ''}`;
 }
 
 /* --------------------------------------------------------------- workload */
@@ -1317,6 +1328,11 @@ async function paintDetail(root, task, unsubs) {
               ${esc(task.clientName || '—')}
             </a>` : '—'}
           </span></div>
+          ${task.shootAt ? `
+          <div class="kv"><span class="kv__k">موعد التصوير</span><span class="kv__v">${esc(formatDateTime(task.shootAt))}${
+            task.shootEndAt ? ` — ${esc(formatTime(task.shootEndAt))}` : ''}</span></div>` : ''}
+          ${task.location ? `
+          <div class="kv"><span class="kv__k">موقع التصوير</span><span class="kv__v">${renderMessageBody(task.location)}</span></div>` : ''}
           <div class="kv"><span class="kv__k">المشروع</span><span class="kv__v">${esc(task.project || '—')}</span></div>
           <div class="kv"><span class="kv__k">تاريخ البدء</span><span class="kv__v">${esc(task.startedAt ? formatDate(task.startedAt) : '—')}</span></div>
           <div class="kv"><span class="kv__k">الموعد النهائي</span>

@@ -252,7 +252,7 @@ function renderMessage(message, index) {
 
 const PRIORITIES = { urgent: 'عاجلة', high: 'مرتفعة', medium: 'متوسطة', low: 'منخفضة' };
 const EVENT_KINDS = {
-  meeting: 'اجتماع', deadline: 'موعد تسليم', task: 'مهمة',
+  shoot: 'جلسة تصوير', meeting: 'اجتماع', deadline: 'موعد تسليم', task: 'مهمة',
   leave: 'إجازة', event: 'حدث', birthday: 'عيد ميلاد'
 };
 

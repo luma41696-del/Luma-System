@@ -139,6 +139,10 @@ exports.dispatchNotification = dispatch.dispatchNotification;
 exports.dailyDeadlineDigest = notifications.dailyDeadlineDigest;
 exports.nightlyMaintenance = notifications.nightlyMaintenance;
 
+/* ---------------------------------------------------------- photo shoots */
+const shoots = require('./shoots');
+exports.syncShoots = shoots.syncShoots;
+
 /* ------------------------------------------------- documents & requests */
 const documents = require('./pdf');
 

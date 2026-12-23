@@ -254,7 +254,7 @@ async function draftTask(caller, { title, description, assignee, client, priorit
 
 /* ------------------------------------------------------------- calendar */
 
-const EVENT_TYPES = ['meeting', 'deadline', 'task', 'leave', 'event', 'birthday'];
+const EVENT_TYPES = ['shoot', 'meeting', 'deadline', 'task', 'leave', 'event', 'birthday'];
 
 const asDate = (v) => {
   if (!v) return null;
@@ -498,9 +498,9 @@ const DEFINITIONS = [
     to: { type: 'string', description: 'YYYY-MM-DD' }
   }),
   tool('draftEvent',
-    'اقترح حدثاً في التقويم (مسودة فقط، لا يُحفظ): اجتماع، موعد تسليم، مهمة، إجازة، حدث، أو عيد ميلاد.', {
+    'اقترح حدثاً في التقويم (مسودة فقط، لا يُحفظ): جلسة تصوير، اجتماع، موعد تسليم، مهمة، إجازة، حدث، أو عيد ميلاد.', {
       title: { type: 'string' },
-      type: { type: 'string', description: 'meeting | deadline | task | leave | event | birthday' },
+      type: { type: 'string', description: 'shoot | meeting | deadline | task | leave | event | birthday' },
       startAt: { type: 'string', description: 'YYYY-MM-DDTHH:MM' },
       endAt: { type: 'string', description: 'YYYY-MM-DDTHH:MM — اختياري، الافتراضي ساعة واحدة' },
       participants: { type: 'string', description: 'أسماء المشاركين مفصولة بفاصلة' },

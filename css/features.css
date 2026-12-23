@@ -1137,6 +1137,208 @@ html[dir="rtl"] .week-task.is-owned.is-late { box-shadow: inset -3px 0 0 var(--d
   color: var(--ev);
 }
 
+/* An entry reads as an icon, its name, and whose it is. */
+.cal-event {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.cal-event__icon { width: 13px; height: 13px; flex: none; }
+.cal-event__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cal-faces { flex: none; display: inline-flex; }
+.cal-faces .avatar-stack__more { position: relative; }
+.cal-event .cal-faces .avatar,
+.cal-event .cal-faces .avatar-stack__more {
+  width: 18px;
+  height: 18px;
+  font-size: 8px;
+  border-width: 1px;
+}
+.cal-event .cal-faces .avatar + .avatar,
+.cal-event .cal-faces .avatar-stack__more { margin-inline-start: -6px; }
+.day-list .cal-faces .avatar,
+.day-list .cal-faces .avatar-stack__more,
+.shoot-card .cal-faces .avatar,
+.shoot-card .cal-faces .avatar-stack__more { width: 26px; height: 26px; font-size: 9px; }
+
+.cal-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.cal-filters .select { width: auto; min-width: 150px; max-width: 220px; }
+
+/* The departments, across the top of the calendar and in the event form. */
+.cal-depts {
+  display: flex;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-4);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.cal-depts::-webkit-scrollbar { display: none; }
+.ev-teams { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-bottom: var(--sp-2); }
+.cal-dept {
+  --dept: var(--brand);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  height: 38px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-soft);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
+}
+.cal-dept [data-lucide], .cal-dept svg { width: 16px; height: 16px; color: var(--dept); }
+.cal-dept:hover { border-color: color-mix(in srgb, var(--dept) 60%, transparent); }
+.cal-dept.is-on {
+  border-color: var(--dept);
+  background: color-mix(in srgb, var(--dept) 18%, var(--bg-surface));
+  color: var(--text-primary);
+}
+.cal-dept__count { font-size: var(--fs-xs); color: var(--text-muted); }
+
+/* The shoots ahead, before the calendar itself. */
+.cal-shoots { margin-bottom: var(--sp-4); }
+.cal-shoots__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: var(--sp-2);
+  font-size: var(--fs-sm);
+  font-weight: 800;
+}
+.cal-shoots__head svg { width: 17px; height: 17px; color: #EAB308; }
+.cal-shoots__count { color: var(--text-muted); font-size: var(--fs-xs); }
+.cal-shoots__row {
+  display: flex;
+  gap: var(--sp-3);
+  overflow-x: auto;
+  padding-bottom: 6px;
+  scrollbar-width: thin;
+}
+.shoot-card {
+  --ev: #EAB308;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  flex: 0 0 320px;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-soft);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  text-align: start;
+  cursor: pointer;
+}
+.shoot-card:hover { border-color: color-mix(in srgb, var(--ev) 60%, transparent); }
+.shoot-card.is-today {
+  border-color: var(--ev);
+  background: color-mix(in srgb, var(--ev) 10%, var(--bg-surface));
+}
+.shoot-card__day {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--ev) 18%, transparent);
+  color: color-mix(in srgb, var(--ev) 80%, var(--text-primary));
+  font-size: var(--fs-2xs);
+  font-weight: 700;
+  line-height: 1.25;
+}
+.shoot-card__day strong { font-size: var(--fs-lg); font-weight: 800; }
+.shoot-card__body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.shoot-card__title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-sm);
+  font-weight: 800;
+}
+.shoot-card__meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+}
+.shoot-card__meta svg { width: 13px; height: 13px; flex: none; }
+.shoot-card__meta .num + svg { margin-inline-start: 6px; }
+
+/* The week's row for what has no hour in the grid. */
+.cal-week__time--day { height: auto; font-weight: 700; }
+.cal-week__day {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 4px;
+  border-bottom: 1px solid var(--border-soft);
+  border-inline-end: 1px solid var(--border-soft);
+}
+
+/* The event form and its card. */
+.ev-types { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.ev-types .nt-type__name { font-size: var(--fs-sm); }
+.ev-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: var(--sp-3);
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, #EAB308 12%, transparent);
+  color: var(--text-primary);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+.ev-note[hidden] { display: none; }
+.ev-note svg { width: 16px; height: 16px; flex: none; color: #EAB308; }
+.ev-pick { display: inline-flex; align-items: center; gap: 7px; padding-block: 4px; padding-inline: 5px 12px; }
+.ev-people { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.ev-person {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 5px;
+  padding-inline-end: 12px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-inset);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+.task-chip__place { max-width: 130px; }
+
+@media (max-width: 640px) {
+  .cal-filters { width: 100%; }
+  .cal-filters .select { flex: 1 1 130px; min-width: 0; max-width: none; }
+  .ev-types { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .shoot-card { flex-basis: 82%; }
+  /* A day is 45px wide here: the icon says what it is, the face says whose. */
+  .cal-month .cal-event { gap: 3px; }
+  .cal-month .cal-event__icon { width: 11px; height: 11px; }
+  .cal-month .cal-faces .avatar { width: 14px; height: 14px; font-size: 6px; }
+  .cal-month .cal-faces .avatar:nth-child(n+2),
+  .cal-month .cal-faces .avatar-stack__more { display: none; }
+}
+
 /* "+N أخرى" under a month cell: opens the whole day. */
 .cal-more {
   align-self: flex-start;

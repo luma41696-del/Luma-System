@@ -29,6 +29,7 @@ import { showBrowserNotification } from './utils/browser-notify.js';
 import { kindOf } from './utils/notification-kinds.js';
 import { THEME_META, getTheme, cycleTheme, syncThemeColor } from './utils/theme.js';
 import { initPwa, canOfferInstall, promptInstall } from './pwa.js';
+import { startShootRelease } from './shoots.js';
 
 /* -------------------------------------------------------------- elements */
 
@@ -169,6 +170,7 @@ function wireNavTaps() {
   mountStatusPill();
   watchNotifications();
   warmDirectory();
+  startShootRelease();
 
   onRouteChange(onRouteChanged);
   watchPageScroll();

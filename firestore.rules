@@ -525,15 +525,20 @@ service cloud.firestore {
     match /calendarEvents/{eventId} {
       allow read: if active() && (
         can('dvc') || can('dvt') ||
-        resource.data.get('visibility', 'team') == 'team' ||
+        // No default here: a list query that does not filter on visibility would
+        // be judged by the default, and hand everyone the private events too.
+        resource.data.visibility == 'team' ||
         uid() in resource.data.get('participants', []) ||
         resource.data.get('createdBy', '') == uid()
       );
       allow create: if active() && request.resource.data.createdBy == uid()
         && request.resource.data.title is string
         && request.resource.data.title.size() <= 200;
+      // Who booked it never changes: on its day a shoot becomes a task handed
+      // out with that person's authority (functions/shoots/release.js).
       allow update: if active() &&
-        (resource.data.createdBy == uid() || can('tc') || can('sm'));
+        (resource.data.createdBy == uid() || can('tc') || can('sm'))
+        && request.resource.data.get('createdBy', '') == resource.data.get('createdBy', '');
       allow delete: if active() && (resource.data.createdBy == uid() || can('sm'));
     }
 

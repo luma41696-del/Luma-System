@@ -52,7 +52,9 @@ const modules = [
   require('../functions/mobile/pairing'),
   // Firestore triggers cannot be served over HTTP, so this callable does the
   // notification fan-out they would have done.
-  require('../functions/notifications/dispatch')
+  require('../functions/notifications/dispatch'),
+  // Likewise: a shoot booked on the calendar becomes a task on its day.
+  require('../functions/shoots')
 ];
 
 /** name -> onCall handler */

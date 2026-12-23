@@ -5,6 +5,7 @@
  *
  *   /system/api/<name>      ->  /api/system?fn=<name>
  *
+ * (and once a night from the cron job in vercel.json, see `nightly` below)
  * and is handed to a host-neutral handler — the Firebase callables in
  * server/callable.js, or the WhatsApp webhook in server/whatsapp.js. Nothing
  * Vercel-specific lives anywhere else, so moving host again means rewriting
@@ -22,6 +23,7 @@
 
 const callable = require('../server/callable');
 const whatsapp = require('../server/whatsapp');
+const shoots = require('../functions/shoots/release');
 
 /** The callable's name: ?fn= from the rewrite, else the last path segment. */
 function route(request) {
@@ -35,9 +37,41 @@ function toResponse({ statusCode, headers, body }) {
   return new Response(empty ? null : body, { status: statusCode, headers });
 }
 
+/**
+ * The nightly job: vercel.json asks for /api/system itself, just after
+ * midnight in Amman, and the shoots booked for the new day become tasks.
+ *
+ * With CRON_SECRET set in the project, Vercel sends it and anything without it
+ * is refused. Without one the job still runs: it takes no input, says nothing
+ * about what it found, and running it again does nothing.
+ */
+const RUN_GAP = 60 * 1000;
+let lastRun = 0;
+
+async function nightly(request) {
+  const secret = process.env.CRON_SECRET;
+  const allowed = secret
+    ? request.headers.get('authorization') === `Bearer ${secret}`
+    : /^vercel-cron\//.test(request.headers.get('user-agent') || '');
+  if (!allowed) return new Response(null, { status: 404 });
+
+  if (Date.now() - lastRun < RUN_GAP) return new Response(null, { status: 204 });
+  lastRun = Date.now();
+  try {
+    console.log(`[cron] shoots released: ${await shoots.releaseDueShoots()}`);
+    return new Response(null, { status: 204 });
+  } catch (err) {
+    console.error('[cron] shoots failed', err);
+    return new Response(null, { status: 500 });
+  }
+}
+
 async function serve(request) {
   const { url, name } = route(request);
   const method = request.method.toUpperCase();
+  if (method === 'GET' && url.pathname === '/api/system' && !url.searchParams.has('fn')) {
+    return nightly(request);
+  }
   const headers = Object.fromEntries(request.headers);
   const raw = method === 'POST' ? Buffer.from(await request.arrayBuffer()) : Buffer.alloc(0);
 

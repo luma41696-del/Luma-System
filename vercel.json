@@ -14,6 +14,10 @@
     }
   },
 
+  "crons": [
+    { "path": "/api/system", "schedule": "5 21 * * *" }
+  ],
+
   "redirects": [
     { "source": "/", "destination": "/system/login", "permanent": false },
     { "source": "/system", "destination": "/system/login", "permanent": false }
